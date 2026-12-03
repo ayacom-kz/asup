@@ -1,19 +1,23 @@
-// Каталог состояний: каждый макет .dc.html → живой прототип в этом состоянии.
+// Каталог состояний: каждое состояние → живой прототип в нужном виде.
 // Пресет сбрасывает демо-данные, готовит состояние и открывает нужный экран.
 import * as S from '../store.js';
 import { seedId } from '../logic.js';
 import { go } from '../router.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const admin = (role = 'admin') => S.adminLogin({ admin: 'admin', engineer: 'engineer', accountant: 'buh' }[role], 'demo');
+const admin = (role = 'admin') => S.adminLogin(role, 'demo');
 const operator = (login = 'operator') => S.operatorLogin(login, 'demo');
 const fresh = () => { S.resetAll(); };
+// Результат, который не сбрасывается сам: для показа
+const scanned = async (id, path = '/tablet') => { fresh(); operator(); S.setHold(true); S.recognize(id); go(path); await wait(1000); };
 
 export const GROUPS = [
   {
     id: 'journal', device: 'admin', title: 'Админка · Журнал событий', items: [
       { file: 'Main', title: 'Записи и новое событие', run: () => { fresh(); admin(); go('/admin/journal'); } },
-      { file: 'Receiving', title: 'Получение записи от точки', note: 'Запись приходит с планшета через 2 секунды', run: async () => { fresh(); admin(); operator(); go('/admin/journal'); await wait(400); S.recognize('P10003', 'Т1'); } },
+      { title: 'Нераспознанные лица', note: 'События терминалов без сотрудника', run: () => { fresh(); admin(); go('/admin/journal?filter=unknown'); } },
+      { title: 'События терминалов', run: () => { fresh(); admin(); go('/admin/journal?filter=terminal'); } },
+      { file: 'Receiving', title: 'Получение записи от столовой', note: 'Запись приходит с планшета через 2 секунды', run: async () => { fresh(); admin(); operator(); go('/admin/journal'); await wait(400); S.recognize('P10003'); } },
       { file: 'Details', title: 'Связь корректировки с исходной', run: () => { fresh(); admin(); go(`/admin/journal/${seedId(7)}`); } },
       { file: 'Empty', title: 'Пустой журнал', run: () => { fresh(); admin(); S.setCenterEmpty(true); go('/admin/journal'); } },
       { file: 'Error', title: 'Ошибка загрузки и повтор', run: () => { fresh(); admin(); S.setFault('load', true); go('/admin/journal'); } },
@@ -21,71 +25,87 @@ export const GROUPS = [
     ],
   },
   {
-    id: 'login', device: 'admin', title: 'Админка · Вход и роли', items: [
-      { file: 'Login', title: 'Вход', run: () => { fresh(); go('/admin/login'); } },
-      { file: 'LoginError', title: 'Неверные данные', run: () => { fresh(); go('/admin/login?e=invalid'); } },
-      { file: 'LoginDisabled', title: 'Доступ отключён', run: () => { fresh(); go('/admin/login?e=disabled'); } },
-      { file: 'LoginOffline', title: 'Центр недоступен', run: () => { fresh(); S.setFault('centerDown', true); go('/admin/login?e=offline'); } },
-      { file: 'Roles', title: 'Роли · предложение', run: () => { fresh(); admin(); go('/admin/roles'); } },
-    ],
-  },
-  {
-    id: 'emp', device: 'admin', title: 'Админка · Карточка сотрудника', items: [
+    id: 'emp', device: 'admin', title: 'Админка · Сотрудники', items: [
+      { title: 'Список сотрудников', run: () => { fresh(); admin(); go('/admin/employees'); } },
+      { title: 'Добавить сотрудника', note: 'ФИО, организация, допуски, фото', run: () => { fresh(); admin(); go('/admin/employees/new'); } },
       { file: 'Employee', title: 'Карточка', run: () => { fresh(); admin(); go('/admin/employees/P10001'); } },
+      { title: 'Изменение карточки', run: () => { fresh(); admin(); go('/admin/employees/P10003/edit'); } },
       { file: 'EmployeeEdit', title: 'Ошибка: карта занята', run: () => { fresh(); admin(); go('/admin/employees/P10001/edit?card=0012458932'); } },
       { file: 'EmployeeNoConsent', title: 'Нет согласия на фото', run: () => { fresh(); admin(); go('/admin/employees/P10007'); } },
       { file: 'EmployeePhotoDelete', title: 'Удаление фото', run: () => { fresh(); admin(); go('/admin/employees/P10001?confirm=delete'); } },
     ],
   },
   {
-    id: 'set', device: 'admin', title: 'Админка · Настройки питания', items: [
-      { file: 'Settings', title: 'Уровень системы', run: () => { fresh(); admin(); go('/admin/settings'); } },
-      { file: 'SettingsPoint', title: 'Столовая и наследование', run: () => { fresh(); admin(); S.set((s) => ({ settings: { ...s.settings, overrides: { 'point:1': { lunch: { start: '11:30', end: '15:00' } } } } })); go('/admin/settings?level=point:1'); } },
-      { file: 'SettingsOverlap', title: 'Пересечение окон', run: () => { fresh(); admin(); go('/admin/settings?demo=overlap'); } },
-      { file: 'SettingsSaved', title: 'Сохранено', run: () => { fresh(); admin(); S.saveSettings('system', S.getState().settings.system); go('/admin/settings'); } },
+    id: 'loc', device: 'admin', title: 'Админка · Локации и столовые', items: [
+      { title: 'Список по локациям', run: () => { fresh(); admin(); go('/admin/locations'); } },
+      { title: 'Новая локация', run: () => { fresh(); admin(); go('/admin/locations?add=location'); } },
+      { title: 'Карточка столовой', note: 'Адрес, часовой пояс, статус, расписание, терминалы', run: () => { fresh(); admin(); go('/admin/canteens/1'); } },
+      { title: 'Изменение расписания', run: () => { fresh(); admin(); go('/admin/canteens/1/edit'); } },
+      { file: 'SettingsOverlap', title: 'Пересечение времени', run: () => { fresh(); admin(); go('/admin/canteens/1/edit?demo=overlap'); } },
+      { title: 'Новая столовая в локации', run: () => { fresh(); admin(); go('/admin/canteens/new?location=kenbai'); } },
+      { title: 'Столовая не работает', run: () => { fresh(); admin(); go('/admin/canteens/30'); } },
     ],
   },
   {
-    id: 'mon', device: 'admin', title: 'Админка · Мониторинг ПК', items: [
-      { file: 'Monitor', title: 'Список точек', run: () => { fresh(); admin(); go('/admin/monitor'); } },
-      { file: 'MonitorPcOffline', title: 'Нет связи с ПК', run: () => { fresh(); admin(); go('/admin/monitor/12'); } },
-      { file: 'MonitorTerminalOffline', title: 'Терминал не отвечает', run: () => { fresh(); admin(); go('/admin/monitor/4'); } },
+    id: 'dev', device: 'admin', title: 'Админка · Оборудование (техадмин)', items: [
+      { title: 'Список устройств', run: () => { fresh(); admin('tech'); go('/admin/devices'); } },
+      { title: 'Подключить устройство', run: () => { fresh(); admin('tech'); go('/admin/devices?add=1'); } },
+      { title: 'Привязка мини-ПК к столовой', note: 'Резервный мини-ПК со склада', run: () => { fresh(); admin('tech'); go('/admin/devices?open=pc-new-1'); } },
+      { title: 'Терминалы в карточке столовой', run: () => { fresh(); admin('tech'); go('/admin/canteens/4'); } },
     ],
   },
   {
-    id: 'err', device: 'admin', title: 'Админка · Ошибки', items: [
-      { file: 'ErrorSession', title: 'Сессия завершена', run: () => { fresh(); admin(); S.setFault('session', true); go('/admin/employees'); } },
-      { file: 'ErrorForbidden', title: 'Нет доступа (бухгалтерия → настройки)', run: () => { fresh(); admin('accountant'); go('/admin/settings'); } },
-      { file: 'ErrorNotFound', title: 'Не найдено', run: () => { fresh(); admin(); go('/admin/no-such-page'); } },
-      { file: 'ErrorSave', title: 'Не сохранено', note: 'Нажмите «Сохранить» в форме', run: () => { fresh(); admin(); S.setFault('save', true); go('/admin/employees/P10001/edit'); } },
+    id: 'mon', device: 'admin', title: 'Админка · Мониторинг', items: [
+      { file: 'Monitor', title: 'Список столовых', run: () => { fresh(); admin(); go('/admin/monitor'); } },
+      { file: 'MonitorPcOffline', title: 'Нет связи с мини-ПК', run: () => { fresh(); admin(); go('/admin/canteens/12'); } },
+      { file: 'MonitorTerminalOffline', title: 'Терминал офлайн', run: () => { fresh(); admin(); go('/admin/canteens/4'); } },
       { file: 'ErrorStale', title: 'Данные устарели', run: () => { fresh(); admin(); S.setFault('stale', true); go('/admin/monitor'); } },
     ],
   },
   {
-    id: 'tmain', device: 'tablet', title: 'Планшет · Вход, ожидание и выдача', items: [
-      { file: 'TabPrototype', title: 'Кликабельный прототип со стендом', run: () => { fresh(); operator(); go('/stand'); } },
-      { file: 'TabLogin', title: 'Вход оператора (центр недоступен)', run: () => { fresh(); S.setLink('off'); go('/tablet'); } },
-      { file: 'TabWait', title: 'Ожидание', run: () => { fresh(); operator(); go('/tablet'); } },
-      { file: 'TabRecognize', title: 'Распознавание', note: 'Статичное состояние: «Сбросить экраны» в пульте', run: () => { fresh(); operator(); S.set({ term: { 'Т1': { phase: 'pending', employeeId: 'P10001', meal: 'lunch' }, 'Т2': null } }); go('/tablet'); } },
-      { file: 'TabIssued', title: 'Выдано', run: () => { fresh(); operator(); S.setHold(true); S.recognize('P10001', 'Т1'); go('/tablet'); } },
-      { file: 'TabExtra', title: 'Т2: выбрана вода', run: () => { fresh(); operator(); S.pickExtra('water'); go('/tablet'); } },
+    id: 'rep', device: 'admin', title: 'Админка · Отчёты и настройки', items: [
+      { title: 'Отчёт по выдачам', note: 'Фильтры, итоги по видам питания, выгрузка', run: () => { fresh(); admin(); go('/admin/reports'); } },
+      { title: 'Заказчик: отчёт', run: () => { fresh(); admin('customer'); go('/admin/reports'); } },
+      { file: 'Settings', title: 'Общие настройки (техадмин)', run: () => { fresh(); admin('tech'); go('/admin/settings'); } },
+      { title: 'Настройки: только просмотр', run: () => { fresh(); admin(); go('/admin/settings'); } },
     ],
   },
   {
-    id: 'tref', device: 'tablet', title: 'Планшет · Отказы и повторная попытка', items: [
-      { file: 'TabOutside', title: 'Вне окна', run: () => { fresh(); operator(); S.setTime('23:30'); S.setHold(true); S.recognize('P10001', 'Т1'); go('/tablet'); } },
-      { file: 'TabRepeat', title: 'Повторная попытка', run: () => { fresh(); operator(); S.setHold(true); S.recognize('P10002', 'Т1'); go('/tablet'); } },
-      { file: 'TabUnknown', title: 'Не найден', run: () => { fresh(); operator(); S.setHold(true); S.recognize(null, 'Т1'); go('/tablet'); } },
-      { file: 'TabRefusals', title: 'Фильтр отказов', run: () => { fresh(); operator(); S.set({ journalFilter: 'ref' }); go('/tablet'); } },
+    id: 'login', device: 'admin', title: 'Админка · Вход, роли, ошибки', items: [
+      { file: 'Login', title: 'Вход', run: () => { fresh(); go('/admin/login'); } },
+      { file: 'LoginError', title: 'Неверные данные', run: () => { fresh(); go('/admin/login?e=invalid'); } },
+      { file: 'LoginDisabled', title: 'Доступ отключён', run: () => { fresh(); go('/admin/login?e=disabled'); } },
+      { file: 'LoginOffline', title: 'Центр недоступен', run: () => { fresh(); S.setFault('centerDown', true); go('/admin/login?e=offline'); } },
+      { file: 'Roles', title: 'Роли · предложение', run: () => { fresh(); admin(); go('/admin/roles'); } },
+      { title: 'Заказчик: мониторинг', run: () => { fresh(); admin('customer'); go('/admin/monitor'); } },
+      { file: 'ErrorSession', title: 'Сессия завершена', run: () => { fresh(); admin(); S.setFault('session', true); go('/admin/employees'); } },
+      { file: 'ErrorForbidden', title: 'Нет доступа (заказчик → сотрудники)', run: () => { fresh(); admin('customer'); go('/admin/employees'); } },
+      { file: 'ErrorNotFound', title: 'Не найдено', run: () => { fresh(); admin(); go('/admin/no-such-page'); } },
+      { file: 'ErrorSave', title: 'Не сохранено', note: 'Нажмите «Сохранить» в форме', run: () => { fresh(); admin(); S.setFault('save', true); go('/admin/employees/P10001/edit'); } },
+    ],
+  },
+  {
+    id: 'tmain', device: 'tablet', title: 'Планшет · Раздача питания', items: [
+      { file: 'TabPrototype', title: 'Кликабельный прототип со стендом', run: () => { fresh(); operator(); go('/stand'); } },
+      { file: 'TabLogin', title: 'Вход оператора (центр недоступен)', run: () => { fresh(); S.setLink('off'); go('/tablet'); } },
+      { file: 'TabWait', title: 'Ожидание сканирования', run: () => { fresh(); operator(); go('/tablet'); } },
+      { file: 'TabRecognize', title: 'Распознавание', note: 'Статичное состояние: «Сбросить экран» в пульте', run: () => { fresh(); operator(); S.set({ scan: { phase: 'pending', employeeId: 'P10001' } }); go('/tablet'); } },
+      { file: 'TabIssued', title: 'Разрешено: обед', run: () => scanned('P10001') },
+      { file: 'TabRepeat', title: 'Отказано: обед уже получен', run: () => scanned('P10002') },
+      { file: 'TabUnknown', title: 'Лицо не распознано', run: () => scanned(null) },
+      { file: 'TabOutside', title: 'Вне основного приёма: выбор доппитания', run: async () => { fresh(); operator(); S.setTime('23:30'); S.setHold(true); S.recognize('P10006'); go('/tablet'); } },
+      { file: 'TabExtra', title: 'Дополнительное питание: вода', run: async () => { await scanned('P10003'); S.pickExtra('water'); } },
+      { title: 'Журнал смены', run: () => { fresh(); operator(); S.setJournalOpen(true); go('/tablet'); } },
+      { file: 'TabRefusals', title: 'Журнал смены: отказы', run: () => { fresh(); operator(); S.set({ journalFilter: 'ref', journalOpen: true }); go('/tablet'); } },
     ],
   },
   {
     id: 'tnet', device: 'tablet', title: 'Планшет · Связь и офлайн', items: [
       { file: 'TabSim', title: 'Резерв SIM', run: () => { fresh(); operator(); S.setLink('sim'); go('/tablet'); } },
       { file: 'TabOfflineWait', title: 'Офлайн: ожидание', run: () => { fresh(); operator(); S.setLink('off'); go('/tablet'); } },
-      { file: 'TabOfflineIssued', title: 'Офлайн: выдано', run: () => { fresh(); operator(); S.setLink('off'); S.setHold(true); S.recognize('P10001', 'Т1'); go('/tablet'); } },
-      { file: 'TabSending', title: 'Отправка после восстановления', note: 'Связь восстанавливается через 2 секунды', run: async () => { fresh(); operator(); S.setLink('off'); S.recognize('P10001', 'Т1'); go('/tablet'); await wait(2000); S.setLink('lan'); } },
-      { file: 'TabSent', title: 'Отправлено', run: async () => { fresh(); operator(); S.setLink('off'); S.recognize('P10001', 'Т1'); go('/tablet'); await wait(1100); S.setLink('lan'); } },
+      { file: 'TabOfflineIssued', title: 'Офлайн: разрешено', run: () => { fresh(); operator(); S.setLink('off'); S.setHold(true); S.recognize('P10001'); go('/tablet'); } },
+      { file: 'TabSending', title: 'Отправка после восстановления', note: 'Связь восстанавливается через 2 секунды', run: async () => { fresh(); operator(); S.setLink('off'); S.recognize('P10001'); go('/tablet'); await wait(2000); S.setLink('lan'); } },
+      { file: 'TabSent', title: 'Отправлено', run: async () => { fresh(); operator(); S.setLink('off'); S.recognize('P10001'); go('/tablet'); await wait(1100); S.setLink('lan'); } },
     ],
   },
   {
@@ -99,15 +119,14 @@ export const GROUPS = [
     ],
   },
   {
-    id: 'wall', device: 'display', title: 'Настенный дисплей для сотрудников (новый)', items: [
-      { title: 'Т1 · ожидание', run: () => { fresh(); operator(); go('/display/t1'); } },
-      { title: 'Т1 · Можно', run: () => { fresh(); operator(); S.setHold(true); S.recognize('P10001', 'Т1'); go('/display/t1'); } },
-      { title: 'Т1 · Нельзя: обед уже получен', run: () => { fresh(); operator(); S.setHold(true); S.recognize('P10002', 'Т1'); go('/display/t1'); } },
-      { title: 'Т1 · Нельзя: вне окна', run: () => { fresh(); operator(); S.setTime('23:30'); S.setHold(true); S.recognize('P10001', 'Т1'); go('/display/t1'); } },
-      { title: 'Т1 · Не распознано', run: () => { fresh(); operator(); S.setHold(true); S.recognize(null, 'Т1'); go('/display/t1'); } },
-      { title: 'Т1 · Можно, без связи', run: () => { fresh(); operator(); S.setLink('off'); S.setHold(true); S.recognize('P10006', 'Т1'); go('/display/t1'); } },
-      { title: 'Т2 · выбрана вода', run: () => { fresh(); operator(); S.pickExtra('water'); go('/display/t2'); } },
-      { title: 'Турникет офиса · лицо распознано', run: () => { fresh(); operator(); S.setHold(true); S.terminalEvent('P10003'); go('/display/t1'); } },
+    id: 'wall', device: 'display', title: 'Настенный дисплей для сотрудников', items: [
+      { title: 'Ожидание', run: () => { fresh(); operator(); go('/display'); } },
+      { title: 'Можно', run: () => scanned('P10001', '/display') },
+      { title: 'Нельзя: обед уже получен', run: () => scanned('P10002', '/display') },
+      { title: 'Лицо не распознано', run: () => scanned(null, '/display') },
+      { title: 'Оператор выбирает питание', run: () => { fresh(); operator(); S.setTime('23:30'); S.setHold(true); S.recognize('P10006'); go('/display'); } },
+      { title: 'Можно, без связи', run: () => { fresh(); operator(); S.setLink('off'); S.setHold(true); S.recognize('P10006'); go('/display'); } },
+      { title: 'Турникет · лицо распознано', run: () => { fresh(); operator(); S.setHold(true); S.terminalEvent('P10003'); go('/display'); } },
     ],
   },
 ];

@@ -28,10 +28,8 @@ export function Stand() {
         <p className="stand-cap">Планшет оператора · стойка выдачи · 1280×800</p>
       </div>
       <aside className="stand-side">
-        <Scaled width={1280} height={800}><Display station="Т1" /></Scaled>
-        <p className="stand-cap">Настенный дисплей у Т1 · для сотрудников</p>
-        <Scaled width={1280} height={800}><Display station="Т2" /></Scaled>
-        <p className="stand-cap">Настенный дисплей у Т2</p>
+        <Scaled width={1280} height={800}><Display /></Scaled>
+        <p className="stand-cap">Настенный дисплей у зоны раздачи · для сотрудников</p>
       </aside>
       <div className="stand-pult"><Pult /></div>
     </div>

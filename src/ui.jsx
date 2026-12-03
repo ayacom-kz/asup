@@ -79,10 +79,13 @@ export function useCountdown(atMs, totalMs) {
   return Math.max(0, Math.ceil((atMs + totalMs - Date.now()) / 1000));
 }
 
-export function downloadSheet(rows, name) {
+export function downloadBook(sheets, name) {
   const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ 'Нет данных': '' }]);
-  ws['!cols'] = Object.keys(rows[0] ?? {}).map((k) => ({ wch: Math.min(45, Math.max(14, k.length + 3)) }));
-  XLSX.utils.book_append_sheet(wb, ws, 'Данные');
+  for (const [title, rows] of sheets) {
+    const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ 'Нет данных': '' }]);
+    ws['!cols'] = Object.keys(rows[0] ?? {}).map((k) => ({ wch: Math.min(45, Math.max(14, k.length + 3)) }));
+    XLSX.utils.book_append_sheet(wb, ws, title);
+  }
   XLSX.writeFile(wb, `${name}_${DEMO_DATE}.xlsx`);
 }
+export const downloadSheet = (rows, name) => downloadBook([['Данные', rows]], name);

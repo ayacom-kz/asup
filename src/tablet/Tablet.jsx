@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { IconFaceId, IconAlertTriangle, IconCircleCheck, IconUserQuestion, IconCloudUpload, IconWifiOff, IconAntennaBars5, IconNetwork } from '@tabler/icons-react';
-import { EXTRAS, MAIN_MEALS, mealLabel, pointName, pointSite, dateLabel, DEMO_DATE } from '../data.js';
-import { hhmm, dayOf } from '../logic.js';
+import { IconFaceId, IconAlertTriangle, IconCircleCheck, IconCircleX, IconUserQuestion, IconCloudUpload, IconX, IconList, IconLogout } from '@tabler/icons-react';
+import { MAIN_MEALS, EXTRAS, mealLabel, dateLabel, DEMO_DATE } from '../data.js';
+import { hhmm, dayOf, mealWindows } from '../logic.js';
 import * as S from '../store.js';
 import { Button, Badge, Avatar, Modal, Logo, downloadSheet, Spinner } from '../ui.jsx';
 import { Manual } from './Manual.jsx';
@@ -13,13 +13,8 @@ export function Tablet() {
     <div className="tab-screen">
       <TabHeader />
       <TabBanner />
-      {s.manual ? <Manual /> : (
-        <div className="tab-grid">
-          <TerminalPanel station="Т1" />
-          <TerminalPanel station="Т2" />
-          <LocalJournal />
-        </div>
-      )}
+      {s.manual ? <Manual /> : <ServeCard />}
+      {s.journalOpen && !s.manual && <JournalDrawer />}
       {s.report && <Report />}
     </div>
   );
@@ -36,8 +31,8 @@ function TabLogin() {
       <form className="login-card" onSubmit={submit}>
         <Logo height={44} />
         <h1>Вход оператора</h1>
-        <p className="muted">{pointName(1)} · {pointSite(1)}</p>
-        {s.link === 'off' && <div className="note blue">Центр недоступен. Вход проверяется на сервере точки.</div>}
+        <p className="muted">{S.pointName(S.HERE)} · {S.pointSite(S.HERE)}</p>
+        {s.link === 'off' && <div className="note blue">Центр недоступен. Вход проверяется на мини-ПК столовой.</div>}
         {error && <div className="note red" role="alert">{error}</div>}
         <label className="field"><span>Логин</span><input value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" /></label>
         <label className="field"><span>Пароль</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" placeholder="demo" /></label>
@@ -51,27 +46,24 @@ function TabHeader() {
   const s = S.useStore();
   const pending = S.pendingCount(s);
   const sending = s.local.some((r) => r.syncStatus === 'sending');
-  const interval = S.pointSettings(s).syncInterval;
-  const link = {
-    lan: { cls: '', icon: IconNetwork, label: 'Связь', value: 'LAN · ping 12 мс' },
-    sim: { cls: 'warn', icon: IconAntennaBars5, label: 'Резервный канал', value: 'SIM · ping 84 мс' },
-    off: { cls: 'bad', icon: IconWifiOff, label: 'Связь с центром', value: 'Нет LAN и SIM' },
-  }[s.link];
-  let sync;
-  if (s.link === 'off') sync = { cls: 'bad', label: 'Синхронизация остановлена', value: `Последняя в ${s.lastSync}` };
-  else if (sending) sync = { cls: 'info', label: 'Синхронизация', value: `Отправляется ${pending} ${S.plural(pending, 'запись', 'записи', 'записей')}` };
-  else if (s.syncNote) sync = { cls: '', label: 'Последняя синхронизация', value: `${s.lastSync} · ${s.syncNote}` };
-  else sync = { cls: '', label: 'Последняя синхронизация', value: `${s.lastSync} · каждые ${interval} мин` };
+  let chip;
+  if (s.link === 'off') chip = { cls: 'bad', label: 'Нет связи с центром', value: `Последняя синхронизация ${s.lastSync}` };
+  else {
+    const label = s.link === 'sim' ? 'Резервный канал SIM · ping 84 мс' : 'Связь LAN · ping 12 мс';
+    const value = sending ? `Отправляется ${pending} ${S.plural(pending, 'запись', 'записи', 'записей')}` : `Синхронизация ${s.lastSync}${s.syncNote ? ` · ${s.syncNote}` : ''}`;
+    chip = { cls: sending ? 'info' : s.link === 'sim' ? 'warn' : '', label, value };
+  }
   return (
     <header className="tab-head">
       <Logo height={40} />
       <div className="tab-clock" title="Время задаётся в демо-пульте">{s.time}</div>
+      <Button size="lg" icon={IconList} onClick={() => S.setJournalOpen(!s.journalOpen)} disabled={!!s.manual} aria-pressed={s.journalOpen}>Журнал</Button>
       <Button size="lg" onClick={S.manualOpen} disabled={!!s.manual}>Ручная операция</Button>
       <Button size="lg" kind="primary" onClick={() => S.setReport(true)}>Отчёт</Button>
-      <div className={`chip ${link.cls}`}><small>{link.label}</small><b>{link.value}</b></div>
-      <button type="button" className={`chip ${sync.cls}`} onClick={S.syncNow} title="Нажмите, чтобы синхронизировать сейчас">
-        <small>{sync.label}</small><b>{sending && <Spinner size={12} />} {sync.value}</b>
+      <button type="button" className={`chip ${chip.cls}`} onClick={S.syncNow} title="Синхронизировать сейчас">
+        <small>{chip.label}</small><b>{sending && <Spinner size={12} />} {chip.value}</b>
       </button>
+      <Button size="lg" icon={IconLogout} onClick={S.operatorLogout} title={s.operator.name}>Выйти</Button>
     </header>
   );
 }
@@ -85,89 +77,110 @@ function TabBanner() {
   return null;
 }
 
-function TerminalPanel({ station }) {
+// ---------- Раздача питания: одна карточка на всю ширину ----------
+const lastResult = (sc) => sc?.extra ?? sc?.main ?? null;
+
+function ServeCard() {
   const s = S.useStore();
-  const t = s.term[station];
+  const sc = s.scan;
   const main = S.mainMealNow(s);
-  const win = S.pointSettings(s, 'Т1');
-  const extrasOn = S.pointSettings(s, 'Т2').extras;
-  const isT1 = station === 'Т1';
-  const tone = t?.phase === 'done' ? (t.ok ? (t.offline ? 'blue' : 'green') : 'yellow') : t?.phase === 'pending' ? 'blue' : '';
-  const badge = isT1 ? (main ? <Badge tone="blue">Авто</Badge> : <Badge tone="yellow">Вне окна</Badge>)
-    : (s.extra ? <Badge tone="navy">{mealLabel(s.extra)}</Badge> : <Badge>Не выбрано</Badge>);
+  const extras = S.extrasHere(s);
+  const res = lastResult(sc);
+  let tone = '';
+  if (sc?.phase === 'pending') tone = 'blue';
+  else if (sc?.phase === 'done') tone = sc.unknown ? 'grey' : sc.pass ? 'blue' : res ? (res.ok ? 'green' : 'red') : 'blue';
+  const canPick = sc?.phase === 'done' && sc.employeeId && !sc.pass && !sc.extra;
   return (
-    <section className={`panel term ${tone && 'ring-' + tone}`} aria-label={`Терминал ${station}`} aria-live="polite">
-      <header className="term-head">
-        <span className={`term-tag ${isT1 ? '' : 'navy'}`}>{station}</span>
-        <div><h2>{isT1 ? 'Основное питание' : 'Дополнительное'}</h2></div>
-        {badge}
+    <section className={`panel serve ${tone && 'ring-' + tone}`} aria-label="Раздача питания">
+      <header className="serve-head">
+        <h2>Раздача питания</h2>
+        <span className="muted">{S.pointName(S.HERE)} · {S.pointSite(S.HERE)}</span>
       </header>
-      <div className="term-top">
-        {isT1 ? (main
-          ? <div className="slot"><b>{main.label} · сейчас</b><span>{main.start} – {main.end}</span></div>
-          : <div className="slot yellow"><b>Вне основного приёма</b><span>{MAIN_MEALS.map((m) => `${m.label} ${win[m.id].start}`).join(' · ')}</span></div>)
-          : (
-            <div className="extras" role="group" aria-label="Позиция Т2">
-              {EXTRAS.filter((e) => extrasOn[e.id]).map((e) => (
-                <button type="button" key={e.id} className={`extra ${s.extra === e.id ? 'on' : ''}`} aria-pressed={s.extra === e.id} onClick={() => S.pickExtra(e.id)} disabled={t?.phase === 'pending'}>{e.label}</button>
-              ))}
-            </div>
-          )}
+      {main ? (
+        <div className="serve-slot"><small>Основное питание</small><b>{main.label} · {main.start}–{main.end}</b></div>
+      ) : (
+        <div className="serve-slot off"><small>Основной приём не идёт</small><b>{mealWindows(S.here(s).schedule).map((m) => `${m.label} ${m.start}–${m.end}`).join(' · ')}</b></div>
+      )}
+      <div className="serve-extras" role="group" aria-label="Дополнительное питание">
+        {extras.map((e) => (
+          <button type="button" key={e.id} className={`extra ${s.extra === e.id ? 'on' : ''} ${canPick ? 'ready' : ''}`} aria-pressed={s.extra === e.id} onClick={() => S.pickExtra(e.id)} disabled={!canPick}>{e.label}</button>
+        ))}
       </div>
-      <div className="term-body">
-        <TermState t={t} station={station} idle={isT1
-          ? { title: main ? 'Подойдите к терминалу Т1' : 'Основной приём не идёт' }
-          : { title: s.extra ? 'Подойдите к терминалу Т2' : 'Выберите позицию' }} />
-      </div>
+      <div className="serve-zone" aria-live="polite"><ScanState sc={sc} /></div>
     </section>
   );
 }
 
-function TermState({ t, idle }) {
+function ScanState({ sc }) {
   const s = S.useStore();
-  if (!t) return (
+  if (!sc) return (
     <div className="idle">
       <span className="scan"><IconFaceId size={64} stroke={1.4} /></span>
-      <h3>{idle.title}</h3>
+      <h3>Ожидание сканирования</h3>
     </div>
   );
-  const p = t.employeeId ? S.person(s, t.employeeId) : null;
-  if (t.phase === 'pending') return (
-    <div className="result">
+  const p = sc.employeeId ? S.person(s, sc.employeeId) : null;
+  if (sc.phase === 'pending') return (
+    <div className="scan-result">
       {p ? <img className="photo ring-blue pulse" src={p.photo} alt="" /> : <span className="photo unknown pulse"><IconUserQuestion size={70} stroke={1.3} /></span>}
-      <Badge tone="blue"><Spinner size={11} /> Распознавание</Badge>
-      <h3 className="r-title">Проверка права{t.meal ? `: ${mealLabel(t.meal).toLowerCase()}` : ''}</h3>
+      <div className="scan-info"><Badge tone="blue"><Spinner size={11} /> Распознавание</Badge><h3 className="r-title">Проверка сотрудника</h3></div>
     </div>
   );
-  const tone = t.ok ? (t.offline ? 'blue' : 'green') : 'yellow';
-  const badge = t.pass ? 'Лицо распознано' : t.ok ? (t.offline ? 'Выдано · сохранено локально' : 'Разрешено') : 'Отказ';
-  const title = t.pass ? 'Событие терминала' : t.ok ? `Выдано: ${mealLabel(t.meal).toLowerCase()}` : t.reason;
-  const detail = t.ok && t.offline && !t.pass ? 'Запись сохранена на точке и будет отправлена после восстановления связи.' : t.detail;
+  if (sc.unknown) return (
+    <div className="scan-result">
+      <span className="photo unknown ring-grey"><IconUserQuestion size={80} stroke={1.3} /></span>
+      <div className="scan-info">
+        <div className="verdict grey"><IconUserQuestion size={26} />Лицо не распознано</div>
+        <p className="r-detail-text">Попросите сотрудника посмотреть в камеру ещё раз. Если не получается — оформите ручную операцию.</p>
+        <div className="row-gap"><Button size="lg" onClick={S.manualOpen}>Ручная операция</Button><Button size="lg" kind="ghost" onClick={S.finishScan}>Завершить</Button></div>
+      </div>
+    </div>
+  );
+  const res = lastResult(sc);
+  const ring = sc.pass ? 'blue' : res ? (res.ok ? 'green' : 'red') : 'blue';
   return (
-    <div className="result">
-      {p ? <img className={`photo ring-${tone}`} src={p.photo} alt={`Фото: ${p.short}`} /> : <span className="photo unknown ring-yellow"><IconUserQuestion size={70} stroke={1.3} /></span>}
-      <Badge tone={tone}>{badge}</Badge>
-      <div className="r-name">{p ? p.short : 'Сотрудник не определён'}</div>
-      {p && <div className="r-id">{p.id}</div>}
-      <h3 className="r-title">{title}</h3>
-      {(!t.ok || t.offline || !p) && <div className={`r-detail ${tone}`}>{t.ok ? <IconCircleCheck size={18} /> : <IconAlertTriangle size={18} />}<span>{detail}</span></div>}
+    <div className="scan-result">
+      <img className={`photo ring-${ring}`} src={p.photo} alt={`Фото: ${p.short}`} />
+      <div className="scan-info">
+        <div className="r-name">{p.name}</div>
+        <div className="r-id">Табельный ID {p.id} · {p.org}</div>
+        {sc.pass && <div className="verdict blue"><IconCircleCheck size={26} />Лицо распознано · событие терминала</div>}
+        {sc.main && <Verdict r={sc.main} />}
+        {!sc.pass && !sc.main && !sc.extra && <div className="verdict blue">Выберите дополнительное питание</div>}
+        {sc.extra && <Verdict r={sc.extra} />}
+        {sc.offline && res?.ok && <p className="r-detail-text blue">Нет связи: запись сохранена на точке и уйдёт в центр позже.</p>}
+        <div className="row-gap"><Button size="lg" onClick={S.finishScan}>Завершить</Button></div>
+      </div>
     </div>
   );
 }
 
+function Verdict({ r }) {
+  return (
+    <div className="verdict-wrap">
+      <div className={`verdict ${r.ok ? 'green' : 'red'}`}>
+        {r.ok ? <IconCircleCheck size={28} /> : <IconCircleX size={28} />}
+        {r.ok ? 'Разрешено' : 'Отказано'}<span>· {mealLabel(r.meal)}</span>
+      </div>
+      {!r.ok && <p className="r-detail-text red">{r.reason}. {r.detail}</p>}
+    </div>
+  );
+}
+
+// ---------- Локальный журнал (выезжает справа) ----------
 const SYNC_LABEL = { local: ['Ожидает отправки', 'blue'], sending: ['Отправляется', 'blue'], accepted: null };
 
-function LocalJournal() {
+function JournalDrawer() {
   const s = S.useStore();
   const filter = s.journalFilter;
   const setFilter = (journalFilter) => S.set({ journalFilter });
   const rows = s.local.filter((r) => dayOf(r.occurredAt) === DEMO_DATE && r.kind === 'meal' && (filter === 'all' || r.result === 'refused'));
   const pending = S.pendingCount(s);
   return (
-    <aside className="panel journal" aria-label="Локальный журнал">
+    <aside className="panel journal drawer" aria-label="Журнал смены">
       <header>
-        <h2>Локальный журнал</h2>
-        <p className="muted">{pointName(1)} · сегодня</p>
+        <div className="drawer-title"><h2>Журнал смены</h2><button type="button" className="icon-btn" aria-label="Закрыть журнал" onClick={() => S.setJournalOpen(false)}><IconX size={22} /></button></div>
+        <p className="muted">{S.pointName(S.HERE)} · сегодня</p>
         <div className="seg">
           <button type="button" className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>Все</button>
           <button type="button" className={filter === 'ref' ? 'on' : ''} onClick={() => setFilter('ref')}>Отказы</button>
@@ -182,10 +195,10 @@ function LocalJournal() {
               <Avatar person={p} size={38} />
               <div>
                 <b>{p?.short}</b>
-                <small>{hhmm(r.occurredAt)} · {r.source === 'manual' ? 'Вручную' : r.terminal} · {r.meal ? mealLabel(r.meal) : 'вне окна'}</small>
+                <small>{hhmm(r.occurredAt)} · {r.source === 'manual' ? 'вручную' : 'терминал'} · {r.meal ? mealLabel(r.meal) : 'вне расписания'}</small>
                 {r.result === 'refused' && <em>{r.reason}</em>}
                 <span className="j-badges">
-                  <Badge tone={r.result === 'refused' ? 'yellow' : 'green'}>{r.result === 'refused' ? 'Отказ' : 'Выдано'}</Badge>
+                  <Badge tone={r.result === 'refused' ? 'red' : 'green'}>{r.result === 'refused' ? 'Отказано' : 'Выдано'}</Badge>
                   {sync && <Badge tone={sync[1]}>{sync[0]}</Badge>}
                 </span>
               </div>
@@ -196,7 +209,6 @@ function LocalJournal() {
       </ol>
       <footer>
         <div><b>{s.operator.name}</b><small className="muted">{pending ? `Ожидают отправки: ${pending}` : 'Все записи отправлены'}</small></div>
-        <Button onClick={S.operatorLogout}>Выйти</Button>
       </footer>
     </aside>
   );
@@ -207,32 +219,31 @@ function Report() {
   const rows = s.local.filter((r) => dayOf(r.occurredAt) === DEMO_DATE && r.kind === 'meal');
   const issued = rows.filter((r) => r.result === 'issued');
   const byMeal = [...MAIN_MEALS, ...EXTRAS].map((m) => ({
-    ...m, terminal: MAIN_MEALS.includes(m) ? 'Т1' : 'Т2',
+    ...m, type: MAIN_MEALS.includes(m) ? 'Основное' : 'Дополнительное',
     issued: issued.filter((r) => r.meal === m.id).length,
     refused: rows.filter((r) => r.result === 'refused' && r.meal === m.id).length,
   }));
   const outside = rows.filter((r) => r.result === 'refused' && !r.meal).length;
   const exportXls = () => downloadSheet(rows.map((r) => {
     const p = S.person(s, r.employeeId);
-    return { 'Время': hhmm(r.occurredAt), 'Источник': r.source === 'manual' ? 'Вручную' : r.terminal, 'Табельный ID': r.employeeId, 'Сотрудник': p?.name, 'Организация': p?.org, 'Питание': r.meal ? mealLabel(r.meal) : 'Вне окна', 'Результат': r.result === 'issued' ? 'Выдано' : 'Отказ', 'Причина': r.reason, 'Доставка': r.syncStatus === 'accepted' ? 'Принято центром' : 'Ожидает отправки', 'eventId': r.eventId };
-  }), 'Отчёт_Столовая1_ДЕМО');
+    return { 'Время': hhmm(r.occurredAt), 'Источник': r.source === 'manual' ? 'Вручную' : 'Терминал', 'Табельный ID': r.employeeId, 'Сотрудник': p?.name, 'Организация': p?.org, 'Питание': r.meal ? mealLabel(r.meal) : 'Вне расписания', 'Результат': r.result === 'issued' ? 'Выдано' : 'Отказано', 'Причина': r.reason, 'Доставка': r.syncStatus === 'accepted' ? 'Принято центром' : 'Ожидает отправки', 'eventId': r.eventId };
+  }), `Отчёт_${S.pointName(S.HERE).replace(/\s|№/g, '')}_ДЕМО`);
   return (
     <Modal title="Отчёт за день" onClose={() => S.setReport(false)} width={620}>
-      <p className="muted">{pointName(1)} · {pointSite(1)} · {dateLabel(DEMO_DATE)}</p>
+      <p className="muted">{S.pointName(S.HERE)} · {S.pointSite(S.HERE)} · {dateLabel(DEMO_DATE)}</p>
       <div className="stats3">
         <div><small>Выдано</small><b>{issued.length}</b></div>
-        <div className="warn"><small>Отказы</small><b>{rows.length - issued.length}</b></div>
+        <div className="warn"><small>Отказано</small><b>{rows.length - issued.length}</b></div>
         <div><small>Ожидают отправки</small><b>{S.pendingCount(s)}</b></div>
       </div>
       <table className="tbl compact">
-        <thead><tr><th>Вид питания</th><th>Терминал</th><th>Выдано</th><th>Отказы</th></tr></thead>
+        <thead><tr><th>Вид питания</th><th>Тип</th><th>Выдано</th><th>Отказано</th></tr></thead>
         <tbody>
-          {byMeal.map((m) => <tr key={m.id}><td><b>{m.label}</b></td><td>{m.terminal}</td><td>{m.issued}</td><td>{m.refused}</td></tr>)}
-          {outside > 0 && <tr><td><b>Вне окна</b></td><td>Т1</td><td>0</td><td>{outside}</td></tr>}
+          {byMeal.map((m) => <tr key={m.id}><td><b>{m.label}</b></td><td>{m.type}</td><td>{m.issued}</td><td>{m.refused}</td></tr>)}
+          {outside > 0 && <tr><td><b>Вне расписания</b></td><td>—</td><td>0</td><td>{outside}</td></tr>}
         </tbody>
       </table>
       <div className="modal-actions"><Button onClick={() => S.setReport(false)}>Закрыть</Button><Button kind="primary" icon={IconCloudUpload} onClick={exportXls}>Скачать Excel</Button></div>
     </Modal>
   );
 }
-

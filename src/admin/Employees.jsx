@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
-import { IconSearch, IconChevronRight, IconUserOff, IconCloudOff } from '@tabler/icons-react';
-import { MEALS, ORGANIZATIONS, can, mealLabel, pointName, pointSite } from '../data.js';
+import { IconSearch, IconChevronRight, IconUserOff, IconCloudOff, IconUserPlus, IconUpload, IconTrash } from '@tabler/icons-react';
+import { MAIN_MEALS, EXTRAS, ORGANIZATIONS, can, mealLabel } from '../data.js';
 import * as S from '../store.js';
+import { pointName, pointSite } from '../store.js';
 import { go } from '../router.js';
 import { Avatar, Badge, Button, Checkbox, Modal, Spinner, downloadSheet } from '../ui.jsx';
 import { PageHead, NotFound } from './AdminApp.jsx';
@@ -20,7 +21,10 @@ export function Employees() {
   const exportXls = () => downloadSheet(list.map((p) => ({ 'ID': p.id, 'ФИО': p.name, 'Организация': p.org, 'Подразделение': p.department, 'Карта': p.card, 'Статус': STATUS[p.status][0], 'Фото': p.photo ? `v${p.photoVersion}` : 'нет', 'Допуски': p.allowed.map(mealLabel).join(', ') })), 'Сотрудники_ДЕМО');
   return (
     <>
-      <PageHead title="Реестр сотрудников"><Button onClick={exportXls}>Выгрузить в Excel</Button></PageHead>
+      <PageHead title="Сотрудники">
+        <Button onClick={exportXls}>Выгрузить в Excel</Button>
+        {can(s.admin.role, 'employees', 'edit') && <Button kind="primary" icon={IconUserPlus} onClick={() => go('/admin/employees/new')}>Добавить сотрудника</Button>}
+      </PageHead>
       <div className="toolbar">
         <label className="search"><IconSearch size={19} /><input placeholder="ФИО, табельный ID, подразделение или карта" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Поиск сотрудника" /></label>
         <select className="select" value={org} onChange={(e) => setOrg(e.target.value)} aria-label="Организация"><option value="all">Все организации</option>{ORGANIZATIONS.map((o) => <option key={o}>{o}</option>)}</select>
@@ -48,6 +52,21 @@ export function Employees() {
 }
 
 export function Employee({ id, mode, query }) {
+  const s = S.useStore();
+  if (id === 'new') return can(s.admin.role, 'employees', 'edit') ? <NewEmployee /> : <NotFound />;
+  return <EmployeeCard id={id} mode={mode} query={query} />;
+}
+
+function NewEmployee() {
+  return (
+    <>
+      <PageHead title="Новый сотрудник" back={['#/admin/employees', 'К списку сотрудников']} />
+      <div className="emp-main narrow"><EmployeeForm p={null} /></div>
+    </>
+  );
+}
+
+function EmployeeCard({ id, mode, query }) {
   const s = S.useStore();
   const p = s.people.find((x) => x.id === id);
   const [confirmDel, setConfirmDel] = useState(query?.get('confirm') === 'delete');
@@ -88,7 +107,7 @@ export function Employee({ id, mode, query }) {
           </dl>
         </aside>
         <div className="emp-main">
-          {editing ? <EditForm p={p} demoCard={query?.get('card')} /> : (
+          {editing ? <EmployeeForm p={p} demoCard={query?.get('card')} /> : (
             <>
               <section className="panel">
                 <div className="sec-head">
@@ -126,7 +145,7 @@ export function Employee({ id, mode, query }) {
               </section>
               <section className="panel">
                 <h3>Допуски к питанию</h3>
-                <div className="allow-grid">{MEALS.map((m) => <Checkbox key={m.id} checked={p.allowed.includes(m.id)} disabled>{m.label}</Checkbox>)}</div>
+                <AllowedView allowed={p.allowed} />
               </section>
             </>
           )}
@@ -148,42 +167,91 @@ export function Employee({ id, mode, query }) {
   );
 }
 
-function EditForm({ p, demoCard }) {
-  const [form, setForm] = useState({ card: demoCard ?? p.card, department: p.department, org: p.org, status: p.status, allowed: [...p.allowed] });
+function AllowedView({ allowed }) {
+  return (
+    <div className="allow-groups">
+      {[['Основное питание', MAIN_MEALS], ['Дополнительное питание', EXTRAS]].map(([title, list]) => (
+        <div key={title}><small className="muted">{title}</small>
+          <div className="allow-tags">{list.map((m) => <Badge key={m.id} tone={allowed.includes(m.id) ? 'green' : 'grey'}>{allowed.includes(m.id) ? '✓ ' : '— '}{m.label}</Badge>)}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Форма карточки: и для нового сотрудника, и для изменения существующего
+function EmployeeForm({ p, demoCard }) {
+  const isNew = !p;
+  const [form, setForm] = useState(isNew
+    ? { name: '', org: ORGANIZATIONS[0], department: '', card: '', status: 'active', allowed: MAIN_MEALS.map((m) => m.id), consent: false, photo: null }
+    : { name: p.name, card: demoCard ?? p.card, department: p.department, org: p.org, status: p.status, allowed: [...p.allowed] });
   const [errors, setErrors] = useState(demoCard ? { card: 'Эта активная карта уже привязана к другому сотруднику' } : {});
   const [saveError, setSaveError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const file = useRef(null);
   const up = (patch) => setForm((f) => ({ ...f, ...patch }));
+  const toggle = (id, v) => up({ allowed: v ? [...form.allowed, id] : form.allowed.filter((x) => x !== id) });
+  const onFile = (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => up({ photo: reader.result });
+    reader.readAsDataURL(f);
+    e.target.value = '';
+  };
+  const back = () => go(isNew ? '/admin/employees' : `/admin/employees/${p.id}`);
   const save = () => {
     setSaving(true);
     setTimeout(() => {
       setSaving(false);
-      const r = S.saveEmployee(p.id, form);
+      const r = isNew ? S.createEmployee(form) : S.saveEmployee(p.id, form);
       if (r.error) { setSaveError(true); setErrors({}); return; }
       setSaveError(false);
       if (r.errors) { setErrors(r.errors); return; }
-      go(`/admin/employees/${p.id}`);
+      go(`/admin/employees/${r.id ?? p.id}`);
     }, 500);
   };
   return (
     <section className="panel form">
-      <h3>Редактирование</h3>
-      {saveError && (
-        <div className="note red row"><IconCloudOff size={20} /><span>Не удалось сохранить: центр не ответил. Введённые данные остались в форме.</span></div>
-      )}
-      {Object.keys(errors).length > 0 && <div className="note red">Изменения не сохранены. Исправьте поле с ошибкой.</div>}
+      <h3>{isNew ? 'Карточка сотрудника' : 'Редактирование'}</h3>
+      {saveError && <div className="note red row"><IconCloudOff size={20} /><span>Не удалось сохранить: центр не ответил. Введённые данные остались в форме.</span></div>}
+      {Object.keys(errors).length > 0 && <div className="note red">Изменения не сохранены. Исправьте поля с ошибкой.</div>}
+      <label className="field"><span>ФИО</span><input value={form.name} onChange={(e) => up({ name: e.target.value })} className={errors.name ? 'invalid' : ''} placeholder="Фамилия Имя Отчество" autoFocus={isNew} />{errors.name && <em className="field-error">{errors.name}</em>}</label>
       <div className="form-grid">
-        <label className="field"><span>Табельный ID</span><input value={p.id} disabled /></label>
+        <label className="field"><span>Организация</span><select value={form.org} onChange={(e) => up({ org: e.target.value })} className={errors.org ? 'invalid' : ''}>{ORGANIZATIONS.map((o) => <option key={o}>{o}</option>)}</select></label>
+        <label className="field"><span>Подразделение</span><input value={form.department} onChange={(e) => up({ department: e.target.value })} /></label>
+        <label className="field"><span>Табельный ID</span><input value={isNew ? 'Присвоится при сохранении' : p.id} disabled /></label>
         <label className="field"><span>Номер карты</span><input value={form.card} onChange={(e) => up({ card: e.target.value })} className={errors.card ? 'invalid' : ''} placeholder="Не привязана" />{errors.card && <em className="field-error">{errors.card}</em>}</label>
-        <label className="field"><span>Организация</span><select value={form.org} onChange={(e) => up({ org: e.target.value })}>{ORGANIZATIONS.map((o) => <option key={o}>{o}</option>)}</select></label>
-        <label className="field"><span>Подразделение</span><input value={form.department} onChange={(e) => up({ department: e.target.value })} className={errors.department ? 'invalid' : ''} />{errors.department && <em className="field-error">{errors.department}</em>}</label>
       </div>
       <Checkbox checked={form.status === 'active'} onChange={(v) => up({ status: v ? 'active' : 'blocked' })}>Сотрудник активен</Checkbox>
-      <h4>Допуски к питанию</h4>
-      <div className="allow-grid">{MEALS.map((m) => <Checkbox key={m.id} checked={form.allowed.includes(m.id)} onChange={(v) => up({ allowed: v ? [...form.allowed, m.id] : form.allowed.filter((x) => x !== m.id) })}>{m.label}</Checkbox>)}</div>
+      <h4>Допуски по видам питания</h4>
+      <div className="allow-groups">
+        {[['Основное питание', MAIN_MEALS], ['Дополнительное питание', EXTRAS]].map(([title, list]) => (
+          <div key={title}><small className="muted">{title}</small>
+            <div className="allow-grid">{list.map((m) => <Checkbox key={m.id} checked={form.allowed.includes(m.id)} onChange={(v) => toggle(m.id, v)}>{m.label}</Checkbox>)}</div>
+          </div>
+        ))}
+      </div>
+      {errors.allowed && <em className="field-error">{errors.allowed}</em>}
+      {isNew && (
+        <>
+          <h4>Фото для Face ID</h4>
+          <Checkbox checked={form.consent} onChange={(v) => up({ consent: v, photo: v ? form.photo : null })}>Письменное согласие на обработку фото получено</Checkbox>
+          <input ref={file} type="file" accept="image/*" hidden onChange={onFile} />
+          <div className="photo-pick">
+            {form.photo ? <img className="emp-photo sm" src={form.photo} alt="Загруженное фото" /> : <div className="emp-photo sm none"><IconUserOff size={36} stroke={1.3} /></div>}
+            <div className="row-gap wrap">
+              <Button icon={IconUpload} disabled={!form.consent} onClick={() => file.current.click()}>{form.photo ? 'Заменить фото' : 'Загрузить фото'}</Button>
+              {!form.photo && form.consent && <Button onClick={() => up({ photo: './assets/portraits/P10004.jpg' })}>Демо: тестовое фото</Button>}
+              {form.photo && <Button icon={IconTrash} onClick={() => up({ photo: null })}>Удалить фото</Button>}
+            </div>
+          </div>
+          {!form.consent && <p className="muted small">Без согласия фото не загружается: сотрудник получает питание по карте или через ручную операцию.</p>}
+        </>
+      )}
       <div className="form-foot">
-        <Button onClick={() => go(`/admin/employees/${p.id}`)}>Отмена</Button>
-        <Button kind="primary" onClick={save} disabled={saving}>{saving ? <><Spinner /> Сохраняем</> : saveError ? 'Повторить сохранение' : 'Сохранить'}</Button>
+        <Button onClick={back}>Отмена</Button>
+        <Button kind="primary" onClick={save} disabled={saving}>{saving ? <><Spinner /> Сохраняем</> : saveError ? 'Повторить сохранение' : isNew ? 'Добавить сотрудника' : 'Сохранить'}</Button>
       </div>
     </section>
   );

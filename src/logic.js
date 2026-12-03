@@ -1,5 +1,5 @@
-// Чистая логика прототипа: без React и без браузера, проверяется тестами (tests/logic.test.mjs)
-import { DEMO_DATE, MAIN_MEALS, EXTRAS, PEOPLE, SETTINGS_LEVELS, SYSTEM_SETTINGS, mealLabel, pointName } from './data.js';
+// Чистая логика прототипа: без React и без браузера, проверяется тестами (tests/scenarios.test.mjs)
+import { DEMO_DATE, MAIN_MEALS, EXTRAS, PEOPLE, mealLabel } from './data.js';
 
 export function uuid() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -34,34 +34,47 @@ export function seedLocal() {
 }
 
 export function seedCenter() {
+  const face = (n, employeeId, pointId, terminal, time, extra = {}) => ({ ...rec(n, employeeId, pointId, terminal, time, null), kind: 'terminal', result: employeeId ? 'recognized' : 'unrecognized', ...extra });
   const today = [
-    { ...rec(8, 'P10003', 2, 'Т1', '13:02:04', null), kind: 'terminal', result: 'recognized', test: true },
+    face(9, null, 1, 'Т1', '13:04:51'),
+    face(8, 'P10003', 2, 'Т1', '13:02:04', { test: true }),
     { ...rec(7, 'P10005', 1, null, '13:01:20', null), kind: 'correction', result: 'created', source: 'admin', sourceEventId: seedId(2), author: 'Демо-администратор', basis: 'Тестовая проверка связи с исходной записью', correctionType: 'note' },
+    face(10, null, 5, 'Т2', '12:49:02'),
     ...seedLocal(),
     rec(4, 'P10004', 2, 'Т1', '12:25:41', 'lunch'),
+    face(11, 'P10004', 2, 'Т1', '12:25:40'),
     rec(6, 'P10006', 3, 'Т1', '06:45:00', 'breakfast'),
   ];
+  // Вчера: по одной столовой в каждой локации, чтобы фильтры отчёта давали разные итоги
   const history = [];
   let n = 100;
+  const day = '2026-10-12';
   PEOPLE.slice(0, 6).forEach((p, i) => {
-    history.push(rec(n++, p.id, 1 + (i % 3), 'Т1', `18:${30 + i}:00`, 'dinner', { day: '2026-10-12' }));
-    history.push(rec(n++, p.id, 1 + (i % 3), 'Т1', `07:${10 + i}:00`, 'breakfast', { day: '2026-10-12' }));
-    if (i < 4) history.push(rec(n++, p.id, 1 + (i % 3), 'Т1', `12:${20 + i}:00`, 'lunch', { day: '2026-10-12' }));
+    const pointId = i + 1;
+    history.push(rec(n++, p.id, pointId, 'Т1', `18:${30 + i}:00`, 'dinner', { day }));
+    history.push(rec(n++, p.id, pointId, 'Т1', `07:${10 + i}:00`, 'breakfast', { day }));
+    if (i < 4) history.push(rec(n++, p.id, pointId, 'Т1', `12:${20 + i}:00`, 'lunch', { day }));
+    else history.push(rec(n++, p.id, pointId, 'Т2', `12:${20 + i}:00`, 'dry', { day }));
+    if (i % 2 === 0) history.push(rec(n++, p.id, pointId, 'Т2', `12:${40 + i}:00`, 'water', { day }));
+    if (i === 1 || i === 4) history.push(rec(n++, p.id, pointId, 'Т2', `23:${10 + i}:00`, 'night', { day }));
   });
+  history.push(rec(n++, 'P10002', 2, 'Т1', '12:51:00', 'lunch', { day, result: 'refused', reason: 'Лимит питания уже использован' }));
+  history.push(rec(n++, 'P10006', 6, 'Т1', '16:02:00', null, { day, result: 'refused', reason: 'Вне времени основного приёма' }));
+  history.push({ ...rec(n++, null, 3, 'Т1', '07:44:10', null, { day }), kind: 'terminal', result: 'unrecognized' });
   return sortJournal([...today, ...history]);
 }
 
 export const sortJournal = (list) => [...list].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
 
 // ---------- Окна питания и права ----------
-export const currentMainMeal = (time, windows) =>
-  MAIN_MEALS.map((m) => ({ ...m, ...windows[m.id] })).find((m) => time >= m.start && time < m.end) ?? null;
+export const mealWindows = (schedule) => MAIN_MEALS.map((m) => ({ ...m, ...schedule[m.id] }));
+export const currentMainMeal = (time, schedule) => mealWindows(schedule).find((m) => time >= m.start && time < m.end) ?? null;
 
 const SHARED = ['lunch', 'dry'];
 export function checkEligibility(person, meal, records, { dryReplacesLunch = true, day = DEMO_DATE } = {}) {
   if (!person) return { ok: false, reason: 'Сотрудник не найден', detail: 'В локальной базе точки нет такого сотрудника. Выдача не зарегистрирована.' };
   if (person.status === 'blocked') return { ok: false, reason: 'Доступ заблокирован', detail: 'Сотрудник заблокирован в центре. Обратитесь к администратору.' };
-  if (!meal) return { ok: false, reason: 'Вне времени основного приёма', detail: 'Сейчас нет активного окна. Дополнительное питание оформляется на Т2.' };
+  if (!meal) return { ok: false, reason: 'Вне времени основного приёма', detail: 'Сейчас нет основного приёма по расписанию столовой. Дополнительное питание выбирает оператор.' };
   if (!person.allowed.includes(meal)) return { ok: false, reason: 'Рацион недоступен', detail: 'Этот вид питания не входит в допуски сотрудника.' };
   const prev = records.find((r) => r.kind === 'meal' && r.result === 'issued' && !r.cancelled && dayOf(r.occurredAt) === day && r.employeeId === person.id
     && (r.meal === meal || (dryReplacesLunch && SHARED.includes(r.meal) && SHARED.includes(meal))));
@@ -109,48 +122,26 @@ export const conflictGroups = (list) => {
   return Object.values(g).map((rows) => sortJournal(rows).reverse());
 };
 
-// ---------- Настройки с наследованием ----------
-const KEYS = ['breakfast', 'lunch', 'dinner', 'extras', 'dryReplacesLunch', 'syncInterval', 'tz'];
-export const levelChain = (levelId) => {
-  const chain = [];
-  let l = SETTINGS_LEVELS.find((x) => x.id === levelId);
-  while (l) { chain.unshift(l); l = SETTINGS_LEVELS.find((x) => x.id === l.parent); }
-  return chain;
-};
-export function effectiveSettings(settings, levelId) {
-  const values = {};
-  const source = {};
-  for (const level of levelChain(levelId)) {
-    const layer = level.id === 'system' ? settings.system : settings.overrides[level.id] || {};
-    for (const k of KEYS) {
-      if (layer[k] !== undefined) { values[k] = structuredClone(layer[k]); source[k] = level.id; }
-    }
-  }
-  return { values, source };
-}
-
-export function validateSettings(v) {
+// ---------- Расписание питания ----------
+export function validateSchedule(schedule) {
   const errors = {};
-  const wins = MAIN_MEALS.map((m) => ({ ...m, ...v[m.id] }));
-  for (const w of wins) if (!(w.start < w.end)) errors[w.id] = 'Окончание должно быть позже начала';
+  const wins = mealWindows(schedule);
+  for (const w of wins) if (!w.start || !w.end || !(w.start < w.end)) errors[w.id] = 'Окончание должно быть позже начала';
   for (let i = 0; i < wins.length; i++) for (let j = 0; j < wins.length; j++) {
     if (i === j || errors[wins[i].id]) continue;
     const a = wins[i], b = wins[j];
-    if (a.start < b.end && b.start < a.end) errors[a.id] = `Пересекается с окном «${b.label}» (${b.start}–${b.end})`;
+    if (a.start < b.end && b.start < a.end) errors[a.id] = `Пересекается с «${b.label}» (${b.start}–${b.end})`;
   }
-  if (!(Number(v.syncInterval) >= 5)) errors.syncInterval = 'Не меньше 5 минут';
   return errors;
 }
 
-export const settingsSummaryError = (errors) => {
+export const scheduleSummaryError = (errors) => {
   const overlap = MAIN_MEALS.filter((m) => errors[m.id]?.startsWith('Пересекается')).map((m) => `«${m.label}»`);
-  if (overlap.length >= 2) return `Не сохранено: окна ${overlap.join(' и ')} пересекаются.`;
+  if (overlap.length >= 2) return `Не сохранено: время ${overlap.join(' и ')} пересекается.`;
   if (Object.keys(errors).length) return 'Не сохранено: исправьте поля с ошибкой.';
   return '';
 };
+export const scheduleText = (schedule) => mealWindows(schedule).map((m) => `${m.label[0]} ${m.start}–${m.end}`).join(' · ');
 
 export const EXTRA_IDS = EXTRAS.map((e) => e.id);
-export const SETTINGS_KEYS = KEYS;
 export const recordTitle = (r) => ({ terminal: 'Событие терминала', meal: 'Выдача питания', correction: 'Корректировка' })[r.kind];
-export const recordPoint = (r) => pointName(r.pointId);
-export { SYSTEM_SETTINGS };

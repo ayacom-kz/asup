@@ -7,7 +7,7 @@ import { GROUPS } from './presets.js';
 const DEVICES = {
   admin: { icon: IconDeviceDesktop, label: 'ПК в центре · админка T-056' },
   tablet: { icon: IconDeviceTablet, label: 'Планшет оператора · T-058' },
-  display: { icon: IconDeviceTv, label: 'Настенный дисплей у терминала' },
+  display: { icon: IconDeviceTv, label: 'Настенный дисплей у зоны раздачи' },
 };
 
 export function Catalog() {
@@ -25,11 +25,11 @@ export function Catalog() {
 
       <section className="cat-entry">
         <a className="entry primary" href="#/stand" onClick={(e) => { e.preventDefault(); if (!S.getState().operator) S.operatorLogin('operator', 'demo'); go('/stand'); }}>
-          <IconPresentation size={30} /><b>Стенд для презентации</b><span>Планшет оператора + настенные дисплеи Т1/Т2 + демо-пульт на одном экране</span>
+          <IconPresentation size={30} /><b>Стенд для презентации</b><span>Планшет оператора + настенный дисплей + демо-пульт на одном экране</span>
         </a>
-        <a className="entry" href="#/admin/journal"><IconDeviceDesktop size={30} /><b>Админка</b><span>Вход: admin / demo · engineer · buh</span></a>
+        <a className="entry" href="#/admin/journal"><IconDeviceDesktop size={30} /><b>Админка</b><span>Вход: admin / demo · tech · customer</span></a>
         <a className="entry" href="#/tablet"><IconDeviceTablet size={30} /><b>Планшет оператора</b><span>operator / demo · пульт под экраном</span></a>
-        <a className="entry" href="#/display/t1"><IconDeviceTv size={30} /><b>Настенный дисплей</b><span>Для сотрудников: можно / нельзя</span></a>
+        <a className="entry" href="#/display"><IconDeviceTv size={30} /><b>Настенный дисплей</b><span>Для сотрудников: можно / нельзя</span></a>
       </section>
       <p className="muted small">Совет: откройте админку и стенд в двух вкладках рядом — проведите сотрудника на стенде, запись появится в журнале.</p>
 

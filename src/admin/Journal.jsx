@@ -1,23 +1,25 @@
 import { useEffect, useState } from 'react';
-import { IconScan, IconToolsKitchen2, IconPencil, IconAlertTriangle, IconInbox, IconCloudOff, IconChevronRight } from '@tabler/icons-react';
-import { MEALS, can, dateLabel, mealLabel, pointName, pointSite } from '../data.js';
+import { IconScan, IconToolsKitchen2, IconPencil, IconAlertTriangle, IconInbox, IconCloudOff, IconChevronRight, IconUserQuestion } from '@tabler/icons-react';
+import { MEALS, can, dateLabel, mealLabel } from '../data.js';
 import { conflictGroups, dayOf, hhmm, shortId, timeOf, recordTitle } from '../logic.js';
 import * as S from '../store.js';
+import { pointName, pointSite } from '../store.js';
 import { go } from '../router.js';
 import { Avatar, Badge, Button, Empty, Modal, Spinner } from '../ui.jsx';
 import { PageHead, NotFound } from './AdminApp.jsx';
 
-const FILTERS = [['all', 'Все'], ['terminal', 'Терминал'], ['meal', 'Выдача'], ['correction', 'Корректировка']];
+const FILTERS = [['all', 'Все'], ['terminal', 'События терминалов'], ['unknown', 'Не распознано'], ['meal', 'Выдача'], ['correction', 'Корректировка']];
+const match = (r, f) => f === 'all' || (f === 'unknown' ? r.result === 'unrecognized' : r.kind === f);
 const KIND_ICON = { terminal: IconScan, meal: IconToolsKitchen2, correction: IconPencil };
 const CORR_TYPE = { cancel: 'Отменить выдачу', change: 'Изменить вид питания', note: 'Пометка без изменения записи' };
 
-export function Journal({ openId }) {
+export function Journal({ openId, initialFilter }) {
   const s = S.useStore();
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState(initialFilter || 'all');
   const [phase, setPhase] = useState(s.faults.load ? 'error' : 'ready');
   const [creating, setCreating] = useState(null);
   const list = s.centerEmpty ? [] : s.center;
-  const rows = list.filter((r) => filter === 'all' || r.kind === filter);
+  const rows = list.filter((r) => match(r, filter));
   const conflicts = conflictGroups(list);
   const open = openId ? s.center.find((r) => r.eventId === openId) : null;
 
@@ -57,10 +59,10 @@ export function Journal({ openId }) {
       ) : (
         <div className={`panel table-wrap ${phase === 'loading' ? 'loading' : ''}`}>
           <table className="tbl journal-tbl">
-            <thead><tr><th>Время</th><th>Сотрудник</th><th>Точка</th><th>Тип события</th><th>Результат</th><th aria-label="Открыть" /></tr></thead>
+            <thead><tr><th>Время</th><th>Сотрудник</th><th>Столовая</th><th>Тип события</th><th>Результат</th><th aria-label="Открыть" /></tr></thead>
             <tbody>
               {s.receiving.length > 0 && !s.centerEmpty && (
-                <tr className="receiving"><td colSpan={6}><Spinner /> Получаем {s.receiving.length > 1 ? `${s.receiving.length} записи` : 'запись'} от точки «{pointName(1)}»…</td></tr>
+                <tr className="receiving"><td colSpan={6}><Spinner /> Получаем {s.receiving.length > 1 ? `${s.receiving.length} записи` : 'запись'} от «{pointName(1)}»…</td></tr>
               )}
               {rows.map((r) => <Row key={r.eventId} r={r} hl={s.highlight.includes(r.eventId)} />)}
             </tbody>
@@ -80,13 +82,14 @@ function Row({ r, hl }) {
   return (
     <tr className={hl ? 'hl' : ''} onClick={() => go(`/admin/journal/${r.eventId}`)}>
       <td><b>{timeOf(r.occurredAt)}</b><small>{dateLabel(dayOf(r.occurredAt))}</small></td>
-      <td><span className="who"><Avatar person={p} size={38} /><span><b>{p?.short ?? '—'}</b><small>{r.employeeId}</small></span></span></td>
+      <td>{p ? <span className="who"><Avatar person={p} size={38} /><span><b>{p.short}</b><small>{r.employeeId}</small></span></span>
+        : <span className="who"><span className="avatar unknown-face" style={{ width: 38, height: 38 }}><IconUserQuestion size={20} /></span><span><b>Не определён</b><small>Лицо не распознано</small></span></span>}</td>
       <td><b>{pointName(r.pointId)}</b><small>{pointSite(r.pointId)}</small></td>
       <td>
         <span className={`kind k-${r.kind}`}><Icon size={17} />{recordTitle(r)}</span>
         {r.test && <span className="tag dashed">Тестовое</span>}
         {r.kind === 'correction' && <a className="src-link" href={`#/admin/journal/${r.sourceEventId}`} onClick={(e) => e.stopPropagation()}>Исходная запись {shortId(r.sourceEventId)}</a>}
-        {r.kind === 'meal' && r.terminal && <small>{r.source === 'manual' ? 'Вручную' : r.terminal}</small>}
+        {r.kind !== 'correction' && r.terminal && <small>Терминал {r.terminal}{r.operatorChoice ? ' · выбор оператора' : ''}</small>}
         {r.source === 'manual' && <small>Вручную · {r.manualBasis}</small>}
       </td>
       <td><Result r={r} /></td>
@@ -96,17 +99,17 @@ function Row({ r, hl }) {
 }
 
 function Result({ r }) {
-  if (r.kind === 'terminal') return <span className="res-text">Лицо распознано</span>;
+  if (r.kind === 'terminal') return r.result === 'unrecognized' ? <Badge tone="red">Лицо не распознано</Badge> : <span className="res-text">Лицо распознано</span>;
   if (r.kind === 'correction') return <><Badge>Корректировка создана</Badge><small>{CORR_TYPE[r.correctionType] ?? ''}</small></>;
   return (
     <>
       <span className="res-badges">
-        <Badge tone={r.result === 'issued' ? 'green' : 'yellow'}>{r.result === 'issued' ? 'Выдано' : 'Отказ'}</Badge>
+        <Badge tone={r.result === 'issued' ? 'green' : 'yellow'}>{r.result === 'issued' ? 'Выдано' : 'Отказано'}</Badge>
         {r.cancelled && <Badge tone="red">Отменено корректировкой</Badge>}
         {r.conflict && !r.resolved && <Badge tone="red">Требует разбора</Badge>}
         {(r.offline || r.createdOffline) && <span className="tag">оформлено без связи</span>}
       </span>
-      <small>{r.meal ? mealLabel(r.meal) : 'Вне окна'}{r.reason ? ` · ${r.reason}` : ''}</small>
+      <small>{r.meal ? mealLabel(r.meal) : 'Вне расписания'}{r.reason ? ` · ${r.reason}` : ''}</small>
     </>
   );
 }
@@ -119,10 +122,10 @@ function Details({ r, onCorrect }) {
   const rows = [
     ['Тип события', `${recordTitle(r)}${r.test ? ' · тестовые данные' : ''}`],
     ['Время', `${dateLabel(dayOf(r.occurredAt))} ${timeOf(r.occurredAt)}`],
-    ['Сотрудник', p ? `${p.name} · ${p.id}` : '—'],
-    ['Точка', `${pointName(r.pointId)} · ${pointSite(r.pointId)}`],
-    r.kind !== 'correction' && ['Источник', r.source === 'manual' ? `Планшет, вручную · ${r.operator ?? ''}` : `Терминал ${r.terminal}`],
-    ['Результат', r.kind === 'terminal' ? 'Лицо распознано (выдача не оформлена)' : r.kind === 'correction' ? 'Корректировка создана' : `${r.result === 'issued' ? 'Выдано' : 'Отказ'} · ${r.meal ? mealLabel(r.meal) : 'вне окна'}${r.reason ? ' · ' + r.reason : ''}`],
+    ['Сотрудник', p ? `${p.name} · ${p.id}` : 'Не определён'],
+    ['Столовая', `${pointName(r.pointId)} · ${pointSite(r.pointId)}`],
+    r.kind !== 'correction' && ['Источник', r.source === 'manual' ? `Планшет, вручную · ${r.operator ?? ''}` : `Терминал ${r.terminal}${r.operatorChoice ? ' · позицию выбрал оператор' : ''}`],
+    ['Результат', r.kind === 'terminal' ? (r.result === 'unrecognized' ? 'Лицо не распознано: сотрудника нет в базе или снимок плохого качества' : 'Лицо распознано') : r.kind === 'correction' ? 'Корректировка создана' : `${r.result === 'issued' ? 'Выдано' : 'Отказано'} · ${r.meal ? mealLabel(r.meal) : 'вне расписания'}${r.reason ? ' · ' + r.reason : ''}`],
     r.manualBasis && ['Основание', r.manualBasis],
     r.kind === 'correction' && ['Вид корректировки', CORR_TYPE[r.correctionType]],
     r.kind === 'correction' && ['Автор', r.author],
@@ -191,7 +194,7 @@ export function JournalConflict() {
       <PageHead title="Конфликт повторной выдачи" sub="Две выдачи одному сотруднику в одном окне, оформленные на точках без связи" back={['#/admin/journal', 'Назад в журнал']} />
       <div className="panel table-wrap">
         <table className="tbl">
-          <thead><tr><th aria-label="Выбор" /><th>Время</th><th>Сотрудник</th><th>Точка</th><th>Результат</th><th>Состояние</th></tr></thead>
+          <thead><tr><th aria-label="Выбор" /><th>Время</th><th>Сотрудник</th><th>Столовая</th><th>Результат</th><th>Состояние</th></tr></thead>
           <tbody>
             {rows.map((r) => {
               const p = S.person(s, r.employeeId);

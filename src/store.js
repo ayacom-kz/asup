@@ -1,35 +1,39 @@
 // Общее состояние прототипа. Хранится в localStorage и синхронизируется между вкладками
 // одного браузера через BroadcastChannel: планшет, настенный дисплей и админка видят одно и то же.
 import { useSyncExternalStore } from 'react';
-import { DEMO_DATE, PEOPLE, POINTS, SYSTEM_SETTINGS, ADMIN_USERS, OPERATORS, RESULT_MS, mealLabel } from './data.js';
-import { uuid, at, hhmm, seedLocal, seedCenter, sortJournal, acceptBatch, currentMainMeal, checkEligibility, effectiveSettings, validateSettings, settingsSummaryError } from './logic.js';
+import { DEMO_DATE, EXTRAS, PEOPLE, LOCATIONS, CANTEENS, DEVICES, SYSTEM_SETTINGS, ADMIN_USERS, OPERATORS, RESULT_MS, mealLabel } from './data.js';
+import { uuid, at, hhmm, seedLocal, seedCenter, sortJournal, acceptBatch, currentMainMeal, checkEligibility, validateSchedule, scheduleSummaryError } from './logic.js';
 
-const KEY = 'asup-prototype-v1';
+const KEY = 'asup-prototype-v2';
 const RECOGNIZE_MS = 900;
 const DELIVERY_MS = 1500;
+export const HERE = 1; // планшет стоит в столовой №1
+const TERMINAL = 'Т1'; // терминал, который видит планшет
 
 export function initialState() {
   return {
     time: '13:10',
     link: 'lan', // lan | sim | off
     lastSync: '13:05',
-    syncNote: '', // текст после успешной отправки
-    recovering: false, // отправка записей, накопленных без связи
+    syncNote: '',
+    recovering: false,
     sentBanner: 0,
     operator: null,
-    station: 'Т1',
-    extra: '',
-    term: { 'Т1': null, 'Т2': null },
+    scan: null, // состояние зоны сканирования на планшете
+    extra: '', // выбранное оператором дополнительное питание
     manual: null,
     report: false,
+    journalOpen: false,
     local: seedLocal(),
     center: seedCenter(),
     centerEmpty: false,
     receiving: [],
     highlight: [],
     people: structuredClone(PEOPLE),
-    settings: { system: structuredClone(SYSTEM_SETTINGS), overrides: {}, version: 12, savedNote: null },
-    points: structuredClone(POINTS),
+    locations: structuredClone(LOCATIONS),
+    canteens: structuredClone(CANTEENS),
+    devices: structuredClone(DEVICES),
+    settings: { system: structuredClone(SYSTEM_SETTINGS), savedNote: false },
     monitorUpdated: '13:10',
     admin: null,
     returnTo: null,
@@ -82,14 +86,22 @@ const knownRecords = (s) => {
 
 export function resetAll() { stopAll(); state = initialState(); set({}); }
 
-// ---------- Точка: настройки, связь, доставка ----------
-export const pointSettings = (s, terminal = 'Т1') => effectiveSettings(s.settings, `term:1:${terminal}`).values;
-export const mainMealNow = (s) => currentMainMeal(s.time, pointSettings(s, 'Т1'));
+// ---------- Справочники: столовые и локации ----------
+export const canteen = (s, id) => s.canteens.find((c) => c.id === Number(id));
+export const location = (s, id) => s.locations.find((l) => l.id === id);
+export const pointName = (id) => canteen(state, id)?.name ?? `Столовая ${id}`;
+export const pointSite = (id) => location(state, canteen(state, id)?.locationId)?.name ?? '';
+
+// ---------- Точка: расписание, связь, доставка ----------
+export const here = (s) => canteen(s, HERE);
+export const mainMealNow = (s) => currentMainMeal(s.time, here(s).schedule);
+export const extrasHere = (s) => EXTRAS.filter((e) => here(s).extras[e.id] && s.settings.system.extras[e.id]);
 export const pendingCount = (s) => s.local.filter((r) => r.syncStatus !== 'accepted').length;
+const rules = (s) => ({ dryReplacesLunch: s.settings.system.dryReplacesLunch });
 
 export function setTime(time) {
-  clearTimeout(timers['Т1']); clearTimeout(timers['Т2']);
-  set({ time, term: { 'Т1': null, 'Т2': null }, extra: '' });
+  clearTimeout(timers.scan);
+  set({ time, scan: null, extra: '' });
   say(`Время на точке: ${time}.`);
 }
 
@@ -147,71 +159,79 @@ export function syncNow() {
   if (pendingCount(s)) flush(); else { set({ lastSync: s.time, syncNote: '' }); say('Синхронизация выполнена, новых записей нет.'); }
 }
 
-function addRecord(rec) {
+function addRecords(list) {
   const s = getState();
-  const full = { eventId: uuid(), pointId: 1, occurredAt: at(`${s.time}:${nowSec()}`), syncStatus: 'local', operator: s.operator?.name, createdOffline: s.link === 'off', ...rec };
-  set((st) => ({ local: [full, ...st.local] }));
+  const occurredAt = at(`${s.time}:${nowSec()}`);
+  const full = list.map((rec) => ({ eventId: uuid(), pointId: HERE, occurredAt, syncStatus: 'local', operator: s.operator?.name, createdOffline: s.link === 'off', ...rec }));
+  set((st) => ({ local: [...[...full].reverse(), ...st.local] }));
   flush();
   return full;
 }
 
-// ---------- Терминалы ----------
-export function selectStation(station) { set({ station }); }
-export function pickExtra(id) {
-  const s = getState();
-  if (s.term['Т2']?.phase === 'pending') return;
-  clearTimeout(timers['Т2']);
-  set({ extra: s.extra === id ? '' : id, term: { ...s.term, 'Т2': null }, station: 'Т2' });
-}
-
-export function recognize(employeeId, station = getState().station) {
+// ---------- Раздача: единая зона сканирования ----------
+// Сканирование → событие терминала. Если по расписанию идёт основной приём — допуск проверяется сразу.
+// Дополнительное питание оператор выбирает после распознавания. Затем экран возвращается в ожидание.
+export function recognize(employeeId) {
   const s = getState();
   if (!s.operator) { say('Сначала войдите в АРМ оператора.'); return; }
-  if (s.manual) { say('Идёт ручная операция — терминалы ждут.'); return; }
-  if (s.term[station]?.phase === 'pending') return;
-  const meal = station === 'Т1' ? mainMealNow(s)?.id ?? null : s.extra;
-  if (station === 'Т2' && !meal) { say('Сначала оператор выбирает позицию на Т2.'); return; }
-  set((st) => ({ term: { ...st.term, [station]: { phase: 'pending', employeeId, meal } } }));
-  later(station, RECOGNIZE_MS, () => {
+  if (s.manual) { say('Идёт ручная операция — сканирование ждёт.'); return; }
+  if (s.scan?.phase === 'pending') return;
+  clearTimeout(timers.scan);
+  set({ scan: { phase: 'pending', employeeId }, extra: '' });
+  later('scan', RECOGNIZE_MS, () => {
     const st = getState();
     const p = employeeId ? person(st, employeeId) : null;
-    let result;
-    if (!p) {
-      result = { ok: false, reason: 'Сотрудник не найден', detail: 'В локальной базе точки нет такого сотрудника. Выдача не зарегистрирована.' };
-    } else {
-      result = checkEligibility(p, meal, knownRecords(st), { dryReplacesLunch: pointSettings(st, 'Т2').dryReplacesLunch });
-      addRecord({ terminal: station, employeeId, kind: 'meal', result: result.ok ? 'issued' : 'refused', meal, reason: result.reason, detail: result.detail, source: 'terminal' });
+    const records = [{ terminal: TERMINAL, employeeId: p ? employeeId : null, kind: 'terminal', result: p ? 'recognized' : 'unrecognized', meal: null, source: 'terminal' }];
+    const win = p ? mainMealNow(st) : null;
+    let main = null;
+    if (win) {
+      const res = checkEligibility(p, win.id, knownRecords(st), rules(st));
+      main = { meal: win.id, ...res };
+      records.push({ terminal: TERMINAL, employeeId, kind: 'meal', result: res.ok ? 'issued' : 'refused', meal: win.id, reason: res.reason, detail: res.detail, source: 'terminal' });
     }
+    addRecords(records);
     const offline = getState().link === 'off';
-    set((x) => ({
-      term: { ...x.term, [station]: { phase: 'done', employeeId: p ? employeeId : null, meal, ...result, offline, at: Date.now() } },
-      extra: station === 'Т2' && result.ok ? '' : x.extra,
-    }));
-    say(p ? `${station}: ${p.short} — ${result.ok ? 'выдано: ' + mealLabel(meal).toLowerCase() : 'отказ: ' + result.reason.toLowerCase()}${offline ? ' (сохранено локально)' : ''}.` : `${station}: лицо не найдено в базе точки.`);
-    autoClear(station);
+    set({ scan: { phase: 'done', employeeId: p ? employeeId : null, unknown: !p, main, extra: null, offline, at: Date.now() } });
+    if (!p) say('Лицо не распознано.');
+    else if (main) say(`${p.short}: ${main.ok ? 'разрешено — ' + mealLabel(main.meal).toLowerCase() : 'отказано — ' + main.reason.toLowerCase()}${offline ? ' (сохранено на точке)' : ''}.`);
+    else say(`${p.short} распознан. Основного приёма нет — оператор выбирает дополнительное питание.`);
+    autoClear();
   });
 }
 
-function autoClear(station) {
-  later(station, RESULT_MS, () => { if (!getState().hold) set((y) => ({ term: { ...y.term, [station]: null } })); });
+export function pickExtra(id) {
+  const s = getState();
+  const sc = s.scan;
+  if (!sc || sc.phase !== 'done' || !sc.employeeId || sc.extra || sc.pass) return;
+  const p = person(s, sc.employeeId);
+  const res = checkEligibility(p, id, knownRecords(s), rules(s));
+  addRecords([{ terminal: TERMINAL, employeeId: p.id, kind: 'meal', result: res.ok ? 'issued' : 'refused', meal: id, reason: res.reason, detail: res.detail, source: 'terminal', operatorChoice: true }]);
+  set((st) => ({ extra: id, scan: { ...st.scan, extra: { meal: id, ...res }, offline: st.link === 'off', at: Date.now() } }));
+  say(`${p.short}: ${mealLabel(id).toLowerCase()} — ${res.ok ? 'разрешено' : 'отказано, ' + res.reason.toLowerCase()}.`);
+  autoClear();
+}
+
+// Завершить операцию: сбросить выбор и вернуть экран в ожидание
+export function finishScan() { clearTimeout(timers.scan); set({ scan: null, extra: '' }); }
+
+function autoClear() {
+  later('scan', RESULT_MS, () => { if (!getState().hold) set({ scan: null, extra: '' }); });
 }
 export function setHold(hold) {
   set({ hold });
-  if (!hold) ['Т1', 'Т2'].forEach((st) => { if (getState().term[st]?.phase === 'done') autoClear(st); });
+  if (!hold && getState().scan?.phase === 'done') autoClear();
 }
-export function clearScreens() { clearTimeout(timers['Т1']); clearTimeout(timers['Т2']); set({ term: { 'Т1': null, 'Т2': null } }); }
+export const clearScreens = finishScan;
 
-// Событие терминала без выдачи (сценарий 1 приёмки): в центре появляется одна запись «Лицо распознано»
+// Событие терминала без выдачи (турникет или проверка связи): в центре появляется одна запись «Лицо распознано»
 export function terminalEvent(employeeId) {
   const s = getState();
   const p = person(s, employeeId);
-  addRecord({ terminal: s.station, employeeId, kind: 'terminal', result: 'recognized', meal: null, test: true, source: 'terminal' });
-  set((st) => ({ term: { ...st.term, [st.station]: { phase: 'done', pass: true, employeeId, ok: true, reason: '', detail: 'Событие терминала передано в журнал. Выдача не оформлена.', at: Date.now() } } }));
-  autoClear(s.station);
+  addRecords([{ terminal: TERMINAL, employeeId, kind: 'terminal', result: 'recognized', meal: null, test: true, source: 'terminal' }]);
+  set({ scan: { phase: 'done', pass: true, employeeId, at: Date.now() }, extra: '' });
+  autoClear();
   say(`Тестовое событие терминала: ${p.short}. Выдача не создаётся.`);
 }
-
-export function clearTerminal(station) { clearTimeout(timers[station]); set((s) => ({ term: { ...s.term, [station]: null } })); }
 
 // ---------- Оператор и ручная операция ----------
 export function operatorLogin(login, password) {
@@ -221,11 +241,12 @@ export function operatorLogin(login, password) {
   say(`Вход оператора: ${op.name}.`);
   return null;
 }
-export function operatorLogout() { stopAll(); set({ operator: null, manual: null, term: { 'Т1': null, 'Т2': null }, extra: '', report: false }); }
+export function operatorLogout() { stopAll(); set({ operator: null, manual: null, scan: null, extra: '', report: false, journalOpen: false }); }
 
 export function manualOpen() {
   const s = getState();
-  set({ manual: s.operator?.manual ? { step: 1, employeeId: null, meal: mainMealNow(s)?.id ?? '', basis: '', comment: '', verified: false } : { step: 'denied' } });
+  finishScan();
+  set({ journalOpen: false, manual: s.operator?.manual ? { step: 1, employeeId: null, meal: mainMealNow(s)?.id ?? '', basis: '', comment: '', verified: false } : { step: 'denied' } });
 }
 export const manualPatch = (patch) => set((s) => ({ manual: { ...s.manual, ...patch } }));
 export const manualClose = () => set({ manual: null });
@@ -233,16 +254,17 @@ export function manualConfirm() {
   const s = getState();
   const m = s.manual;
   const p = person(s, m.employeeId);
-  const res = checkEligibility(p, m.meal, knownRecords(s), { dryReplacesLunch: pointSettings(s, 'Т2').dryReplacesLunch });
+  const res = checkEligibility(p, m.meal, knownRecords(s), rules(s));
   if (!res.ok) { manualPatch({ step: 'limit', reason: res.reason, detail: res.detail }); say(`Ручная операция: отказ — ${res.reason.toLowerCase()}.`); return; }
   const basis = m.basis === 'other' ? `Другое: ${m.comment}` : BASIS[m.basis];
-  const r = addRecord({ terminal: null, employeeId: p.id, kind: 'meal', result: 'issued', meal: m.meal, reason: '', source: 'manual', manualBasis: basis });
+  const [r] = addRecords([{ terminal: null, employeeId: p.id, kind: 'meal', result: 'issued', meal: m.meal, reason: '', source: 'manual', manualBasis: basis }]);
   manualPatch({ step: 'done', eventId: r.eventId, time: hhmm(r.occurredAt), offline: getState().link === 'off' });
   say(`Ручная выдача: ${p.short}, ${mealLabel(m.meal).toLowerCase()}.`);
 }
 export const BASIS = { face: 'Терминал не распознал лицо', down: 'Терминал не работает', other: 'Другое (нужен комментарий)' };
 
 export const setReport = (report) => set({ report });
+export const setJournalOpen = (journalOpen) => set({ journalOpen });
 
 // ---------- Админка ----------
 export function adminLogin(login, password) {
@@ -279,21 +301,43 @@ export function injectConflict() {
   set({ center: res.center, highlight: res.accepted });
 }
 
-// Сотрудники
+// ---------- Сотрудники ----------
+const shortOf = (fio) => { const [last = '', first = ''] = fio.trim().split(/\s+/); return `${first} ${last}`.trim(); };
+function validateEmployee(s, id, form) {
+  const errors = {};
+  if (form.name.trim().split(/\s+/).length < 2) errors.name = 'Укажите фамилию и имя';
+  if (!form.org) errors.org = 'Выберите организацию';
+  if (form.card && s.people.some((p) => p.id !== id && p.card === form.card.trim() && p.status === 'active')) errors.card = 'Эта активная карта уже привязана к другому сотруднику';
+  if (!form.allowed.length) errors.allowed = 'Отметьте хотя бы один вид питания';
+  return errors;
+}
 export function saveEmployee(id, form) {
   const s = getState();
   if (s.faults.save) return { error: 'save' };
-  const errors = {};
-  if (form.card && s.people.some((p) => p.id !== id && p.card === form.card.trim() && p.status === 'active')) errors.card = 'Эта активная карта уже привязана к другому сотруднику';
-  if (!form.department.trim()) errors.department = 'Укажите подразделение';
+  const errors = validateEmployee(s, id, form);
   if (Object.keys(errors).length) return { errors };
-  set({ people: s.people.map((p) => (p.id === id ? { ...p, ...form, card: form.card.trim() } : p)) });
+  set({ people: s.people.map((p) => (p.id === id ? { ...p, ...form, name: form.name.trim(), short: shortOf(form.name), card: form.card.trim() } : p)) });
   return { ok: true };
+}
+export function createEmployee(form) {
+  const s = getState();
+  if (s.faults.save) return { error: 'save' };
+  const errors = validateEmployee(s, null, form);
+  if (Object.keys(errors).length) return { errors };
+  const num = Math.max(...s.people.map((p) => Number(p.id.slice(1)))) + 1;
+  const id = `P${num}`;
+  const p = {
+    id, uuid: uuid(), name: form.name.trim(), short: shortOf(form.name), org: form.org, department: form.department.trim(), card: form.card.trim(),
+    status: form.status, allowed: form.allowed, consent: form.consent, photo: null, photoVersion: 0, distribution: [],
+  };
+  set({ people: [...s.people, p] });
+  if (form.photo && form.consent) replacePhoto(id, form.photo);
+  return { ok: true, id };
 }
 export const patchEmployee = (id, patch) => set((s) => ({ people: s.people.map((p) => (p.id === id ? { ...p, ...(typeof patch === 'function' ? patch(p) : patch) } : p)) }));
 
 function rollout(id, finalStatus) {
-  // Имитация распространения по терминалам: по очереди применяется, терминал №3 не отвечает
+  // Имитация распространения по терминалам: по очереди применяется, терминал столовой №3 не отвечает
   const step = (i) => later(`photo-${id}-${i}`, 900 + i * 700, () => patchEmployee(id, (p) => ({
     distribution: p.distribution.map((d, j) => (j === i ? { ...d, status: d.pointId === 3 ? 'error' : finalStatus, version: finalStatus === 'applied' ? p.photoVersion : d.version } : d)),
   })));
@@ -315,46 +359,106 @@ export function retryDistribution(id, idx) {
   later(`retry-${id}-${idx}`, 1400, () => patchEmployee(id, (p) => ({ distribution: p.distribution.map((d, j) => (j === idx ? { ...d, status: p.photo ? 'applied' : 'revoked', version: p.photo ? p.photoVersion : d.version } : d)) })));
 }
 
-// Настройки
-export function saveSettings(levelId, values) {
+// ---------- Локации и столовые ----------
+export function saveLocation(id, form) {
   const s = getState();
-  const errors = validateSettings(values);
-  if (Object.keys(errors).length) return { errors, summary: settingsSummaryError(errors) };
+  const name = form.name.trim();
+  if (!name) return { errors: { name: 'Укажите название' } };
+  if (s.locations.some((l) => l.id !== id && l.name.toLowerCase() === name.toLowerCase())) return { errors: { name: 'Локация с таким названием уже есть' } };
   if (s.faults.save) return { error: 'save' };
-  if (levelId === 'system') {
-    const version = s.settings.version + 1;
-    const offline = s.points.filter((p) => p.pc === 'offline').length + (s.link === 'off' ? 1 : 0);
-    set({
-      settings: { ...s.settings, system: values, version, savedNote: { version, got: 32 - offline, offline } },
-      points: s.points.map((p) => (p.pc === 'offline' || (p.id === 1 && s.link === 'off') ? p : { ...p, dict: version })),
-    });
-    return { ok: true };
-  }
-  // Нижний уровень хранит только отличия от верхнего
-  const parent = effectiveSettings(s.settings, levelChainParent(levelId)).values;
-  const diff = {};
-  for (const k of Object.keys(values)) if (JSON.stringify(values[k]) !== JSON.stringify(parent[k])) diff[k] = values[k];
-  set({ settings: { ...s.settings, overrides: { ...s.settings.overrides, [levelId]: diff }, savedNote: { level: levelId } } });
-  return { ok: true };
+  if (id) { set({ locations: s.locations.map((l) => (l.id === id ? { ...l, name, region: form.region.trim() } : l)) }); return { ok: true, id }; }
+  const newId = `loc-${Date.now().toString(36)}`;
+  set({ locations: [...s.locations, { id: newId, name, region: form.region.trim() }] });
+  return { ok: true, id: newId };
 }
-function levelChainParent(levelId) {
-  if (levelId.startsWith('term:')) return 'point:1';
-  if (levelId.startsWith('point:')) return 'field:Прорва';
-  return 'system';
-}
-export const resetLevel = (levelId) => set((s) => { const o = { ...s.settings.overrides }; delete o[levelId]; return { settings: { ...s.settings, overrides: o, savedNote: null } }; });
-export const clearSavedNote = () => set((s) => ({ settings: { ...s.settings, savedNote: null } }));
 
-// Мониторинг: точка №1 отражает реальное состояние планшета
-export function livePoints(s) {
-  return s.points.map((p) => {
-    if (p.id !== 1) return p;
-    const queue = pendingCount(s);
-    if (s.link === 'off') return { ...p, pc: 'offline', channel: null, contact: s.lastSync, queue, terminals: { 'Т1': 'unknown', 'Т2': 'unknown' } };
-    return { ...p, channel: s.link === 'sim' ? 'SIM' : 'LAN', contact: s.time, queue };
+export function saveCanteen(id, form) {
+  const s = getState();
+  const errors = {};
+  const name = form.name.trim();
+  if (!name) errors.name = 'Укажите название';
+  else if (s.canteens.some((c) => c.id !== id && c.locationId === form.locationId && c.name.toLowerCase() === name.toLowerCase())) errors.name = 'В этой локации уже есть столовая с таким названием';
+  if (!form.address.trim()) errors.address = 'Укажите адрес';
+  if (!form.locationId) errors.locationId = 'Выберите локацию';
+  const sched = validateSchedule(form.schedule);
+  Object.assign(errors, sched);
+  if (Object.keys(errors).length) return { errors, summary: scheduleSummaryError(sched) || 'Не сохранено: исправьте поля с ошибкой.' };
+  if (s.faults.save) return { error: 'save' };
+  const clean = { ...form, name, address: form.address.trim() };
+  if (id) { set({ canteens: s.canteens.map((c) => (c.id === id ? { ...c, ...clean } : c)) }); return { ok: true, id }; }
+  const newId = Math.max(...s.canteens.map((c) => c.id)) + 1;
+  set({ canteens: [...s.canteens, { id: newId, ...clean }] });
+  return { ok: true, id: newId };
+}
+
+// ---------- Оборудование ----------
+export function addDevice(form) {
+  const s = getState();
+  const errors = {};
+  if (!form.serial.trim()) errors.serial = 'Укажите серийный номер';
+  else if (s.devices.some((d) => d.serial.toLowerCase() === form.serial.trim().toLowerCase())) errors.serial = 'Устройство с таким серийным номером уже подключено';
+  if (form.ip && !/^\d{1,3}(\.\d{1,3}){3}$/.test(form.ip.trim())) errors.ip = 'Формат: 10.20.1.10';
+  if (Object.keys(errors).length) return { errors };
+  if (s.faults.save) return { error: 'save' };
+  const id = `${form.type}-${Date.now().toString(36)}`;
+  const name = form.type === 'pc' ? (form.canteenId ? `Мини-ПК · ${pointName(form.canteenId)}` : 'Мини-ПК') : `Терминал Т${s.devices.filter((d) => d.type === 'terminal' && d.canteenId === form.canteenId && form.canteenId).length + 1}`;
+  set({ devices: [...s.devices, { id, type: form.type, name, model: form.model, serial: form.serial.trim(), ip: form.ip.trim(), canteenId: null, status: 'offline', lastSeen: '', queue: 0, connectedAt: DEMO_DATE }] });
+  if (form.canteenId) bindDevice(id, form.canteenId);
+  return { ok: true, id };
+}
+
+// Привязка к столовой. У столовой один мини-ПК: прежний отвязывается.
+export function bindDevice(id, canteenId) {
+  const s = getState();
+  const dev = s.devices.find((d) => d.id === id);
+  const cid = Number(canteenId);
+  const replaced = dev.type === 'pc' ? s.devices.find((d) => d.type === 'pc' && d.canteenId === cid && d.id !== id) : null;
+  set({
+    devices: s.devices.map((d) => {
+      if (d.id === id) return { ...d, canteenId: cid, status: 'connecting', name: d.type === 'pc' ? `Мини-ПК · ${pointName(cid)}` : d.name };
+      if (replaced && d.id === replaced.id) return { ...d, canteenId: null, status: 'offline', name: 'Мини-ПК · резерв' };
+      return d;
+    }),
+  });
+  later(`dev-${id}`, 1600, () => set((st) => ({ devices: st.devices.map((d) => (d.id === id ? { ...d, status: 'online', lastSeen: st.time } : d)) })));
+  return { replaced };
+}
+export function unbindDevice(id) {
+  clearTimeout(timers[`dev-${id}`]);
+  set((s) => ({ devices: s.devices.map((d) => (d.id === id ? { ...d, canteenId: null, status: 'offline', name: d.type === 'pc' ? 'Мини-ПК · резерв' : d.name } : d)) }));
+}
+
+// Состояние столовых для мониторинга. Столовая №1 отражает реальное состояние планшета.
+export function liveCanteens(s) {
+  return s.canteens.map((c) => {
+    let pc = s.devices.find((d) => d.type === 'pc' && d.canteenId === c.id) ?? null;
+    let terminals = s.devices.filter((d) => d.type === 'terminal' && d.canteenId === c.id);
+    if (c.id === HERE && pc) {
+      const queue = pendingCount(s);
+      if (s.link === 'off') { pc = { ...pc, status: 'offline', lastSeen: s.lastSync, queue }; terminals = terminals.map((t) => ({ ...t, status: 'offline' })); }
+      else pc = { ...pc, status: 'online', lastSeen: s.time, queue };
+    }
+    let state;
+    if (c.status === 'inactive') state = 'inactive';
+    else if (!pc) state = 'nopc';
+    else if (pc.status === 'offline') state = 'offline';
+    else if (terminals.some((t) => t.status === 'offline') || !terminals.length) state = 'warning';
+    else state = 'ok';
+    return { ...c, location: location(s, c.locationId), pc, terminals, state };
   });
 }
 export const refreshMonitor = () => set((s) => ({ monitorUpdated: s.time }));
+
+// ---------- Общие настройки ----------
+export function saveSettings(values) {
+  const s = getState();
+  const errors = validateSchedule(values.schedule);
+  if (Object.keys(errors).length) return { errors, summary: scheduleSummaryError(errors) };
+  if (s.faults.save) return { error: 'save' };
+  set({ settings: { system: values, savedNote: true } });
+  return { ok: true };
+}
+export const clearSavedNote = () => set((s) => ({ settings: { ...s.settings, savedNote: false } }));
 
 export function plural(n, one, few, many) {
   const m10 = n % 10, m100 = n % 100;

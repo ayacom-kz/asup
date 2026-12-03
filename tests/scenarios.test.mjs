@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as S from '../src/store.js';
-import { acceptBatch, checkEligibility, validateSettings, effectiveSettings, markConflicts, seedCenter, at } from '../src/logic.js';
+import { acceptBatch, checkEligibility, validateSchedule, markConflicts, seedCenter, at } from '../src/logic.js';
 import { PEOPLE, SYSTEM_SETTINGS } from '../src/data.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -24,39 +24,66 @@ test('1. Событие терминала → в центре одна запи
   assert.equal(s.center.filter((r) => r.employeeId === 'P10003' && r.kind === 'meal' && r.occurredAt === rec.occurredAt).length, 0, 'выдача не создана');
 });
 
-test('2. Окно и вне окна: результат на планшете совпадает с журналом центра', async () => {
+test('2. По расписанию допуск проверяется сразу, вне расписания — доппитание после распознавания', async () => {
   fresh();
-  S.recognize('P10006', 'Т1'); // 13:10 — обед, сегодня обеда ещё не было
+  S.recognize('P10006'); // 13:10 — обед, сегодня обеда ещё не было
   await sleep(1000);
   let s = S.getState();
-  assert.equal(s.term['Т1'].ok, true);
+  assert.equal(s.scan.main.ok, true);
+  assert.equal(s.local[0].kind, 'meal');
   assert.equal(s.local[0].result, 'issued');
+  assert.equal(s.local[1].kind, 'terminal', 'каждое сканирование — событие терминала');
   S.setTime('23:30');
-  S.recognize('P10001', 'Т1');
+  S.pickExtra('night');
+  assert.equal(S.getState().extra, '', 'без распознанного сотрудника позицию выбрать нельзя');
+  S.recognize('P10001');
   await sleep(1000);
   s = S.getState();
-  assert.equal(s.term['Т1'].ok, false);
-  assert.equal(s.term['Т1'].reason, 'Вне времени основного приёма');
+  assert.equal(s.scan.main, null, 'основного приёма нет — отказ не пишется');
+  assert.equal(s.local[0].kind, 'terminal');
+  S.pickExtra('night');
+  s = S.getState();
+  assert.equal(s.extra, 'night');
+  assert.equal(s.scan.extra.ok, true);
+  const night = s.local[0];
+  assert.equal(night.meal, 'night');
+  S.pickExtra('water');
+  assert.equal(S.getState().local[0].eventId, night.eventId, 'одна позиция на одно сканирование');
+  S.finishScan();
+  assert.equal(S.getState().scan, null);
+  assert.equal(S.getState().extra, '', 'выбор сброшен');
   await sleep(1700);
   s = S.getState();
-  const [refused, issued] = s.local;
-  assert.equal(s.center.find((r) => r.eventId === refused.eventId).result, 'refused');
-  assert.equal(s.center.find((r) => r.eventId === refused.eventId).reason, 'Вне времени основного приёма');
-  assert.equal(s.center.find((r) => r.eventId === issued.eventId).result, 'issued');
+  assert.equal(s.center.find((r) => r.eventId === night.eventId).result, 'issued');
+});
+
+test('Лицо не распознано → событие терминала без сотрудника в журнале центра', async () => {
+  fresh();
+  S.recognize(null);
+  await sleep(1000);
+  let s = S.getState();
+  assert.equal(s.scan.unknown, true);
+  const ev = s.local[0];
+  assert.equal(ev.result, 'unrecognized');
+  assert.equal(ev.employeeId, null);
+  await sleep(1700);
+  s = S.getState();
+  assert.equal(s.center.filter((r) => r.eventId === ev.eventId).length, 1);
 });
 
 test('3. Нет связи → записи локально → восстановление и повторная доставка: ровно одна запись на UUID', async () => {
   fresh();
   S.setLink('off');
-  S.recognize('P10001', 'Т1');
+  S.recognize('P10001');
+  await sleep(1000);
+  S.finishScan();
+  S.recognize('P10003');
   await sleep(1000);
   S.pickExtra('water');
-  S.recognize('P10003', 'Т2');
-  await sleep(1000);
   let s = S.getState();
   const ids = s.local.filter((r) => r.createdOffline).map((r) => r.eventId);
-  assert.equal(ids.length, 2);
-  assert.equal(S.pendingCount(s), 2);
+  assert.equal(ids.length, 5, 'два события терминала, два обеда, вода');
+  assert.equal(S.pendingCount(s), 5);
   ids.forEach((id) => assert.equal(centerHas(id), 0, 'пока нет связи, центр записей не видит'));
   S.setLink('lan');
   await sleep(1700);
@@ -118,19 +145,47 @@ test('Офлайн-конфликт: две выдачи в одном окне 
   assert.ok(marked.every((r) => r.conflict));
 });
 
-test('Настройки: пересечение окон и интервал меньше 5 минут не сохраняются', () => {
-  const v = structuredClone(SYSTEM_SETTINGS);
+test('Расписание: пересечение времени не сохраняется', () => {
+  const v = structuredClone(SYSTEM_SETTINGS.schedule);
   v.lunch.end = '18:30';
-  v.syncInterval = 3;
-  const e = validateSettings(v);
-  assert.match(e.lunch, /Пересекается с окном «Ужин»/);
-  assert.ok(e.syncInterval);
+  const e = validateSchedule(v);
+  assert.match(e.lunch, /Пересекается с «Ужин»/);
 });
 
-test('Настройки: нижний уровень наследует и переопределяет верхний', () => {
-  const settings = { system: structuredClone(SYSTEM_SETTINGS), overrides: { 'point:1': { lunch: { start: '11:30', end: '15:00' } } } };
-  const t1 = effectiveSettings(settings, 'term:1:Т1');
-  assert.equal(t1.values.lunch.start, '11:30');
-  assert.equal(t1.source.lunch, 'point:1');
-  assert.equal(t1.source.breakfast, 'system');
+test('Расписание столовой сразу меняет основное питание на планшете', () => {
+  fresh();
+  assert.equal(S.mainMealNow(S.getState()).id, 'lunch');
+  const c = S.canteen(S.getState(), 1);
+  const r = S.saveCanteen(1, { ...c, schedule: { ...c.schedule, lunch: { start: '13:30', end: '15:00' } } });
+  assert.ok(r.ok);
+  assert.equal(S.mainMealNow(S.getState()), null);
+});
+
+test('Столовые: несколько в одной локации, имя уникально в локации', () => {
+  fresh();
+  const c = S.canteen(S.getState(), 1);
+  const dup = S.saveCanteen(null, { ...c, name: 'Столовая №7' });
+  assert.ok(dup.errors.name, 'в Прорве уже есть №7');
+  const ok = S.saveCanteen(null, { ...c, name: 'Столовая №33', address: 'корпус 9' });
+  assert.ok(ok.ok);
+  assert.equal(S.getState().canteens.filter((x) => x.locationId === 'prorva').length, 7);
+});
+
+test('Оборудование: у столовой один мини-ПК, при привязке прежний уходит в резерв', () => {
+  fresh();
+  const r = S.bindDevice('pc-new-1', 5);
+  assert.equal(r.replaced.id, 'pc-5');
+  const s = S.getState();
+  assert.equal(s.devices.filter((d) => d.type === 'pc' && d.canteenId === 5).length, 1);
+  assert.equal(s.devices.find((d) => d.id === 'pc-5').canteenId, null);
+});
+
+test('Сотрудник: новый с ФИО, организацией и допусками', () => {
+  fresh();
+  const bad = S.createEmployee({ name: 'Иванов', org: 'ТОО «КазТрансСервис»', department: '', card: '', status: 'active', allowed: [], consent: false, photo: null });
+  assert.ok(bad.errors.name && bad.errors.allowed);
+  const r = S.createEmployee({ name: 'Ахметов Ерлан Маратович', org: 'ТОО «КазТрансСервис»', department: '', card: '', status: 'active', allowed: ['lunch', 'water'], consent: false, photo: null });
+  const p = S.person(S.getState(), r.id);
+  assert.equal(p.short, 'Ерлан Ахметов');
+  assert.deepEqual(p.allowed, ['lunch', 'water']);
 });

@@ -1,16 +1,15 @@
 // Тестовые данные прототипа. Персональные данные вымышленные.
 export const DEMO_DATE = '2026-10-13';
 export const DEMO_TIMES = ['07:40', '13:10', '19:20', '23:30'];
-export const SYNC_MIN = 5;
 export const RESULT_MS = 8000;
 
-// Т1: основной приём пищи определяется автоматически по окну
+// Основное питание определяется автоматически по расписанию столовой
 export const MAIN_MEALS = [
-  { id: 'breakfast', label: 'Завтрак', start: '06:00', end: '09:00' },
-  { id: 'lunch', label: 'Обед', start: '12:00', end: '15:00' },
-  { id: 'dinner', label: 'Ужин', start: '18:00', end: '21:00' },
+  { id: 'breakfast', label: 'Завтрак' },
+  { id: 'lunch', label: 'Обед' },
+  { id: 'dinner', label: 'Ужин' },
 ];
-// Т2: дополнительное питание выбирает оператор. Состав уточняется с заказчиком
+// Дополнительное питание выбирает оператор. Состав уточняется с заказчиком
 export const EXTRAS = [
   { id: 'night', label: 'Ночное питание' },
   { id: 'water', label: 'Вода' },
@@ -18,6 +17,18 @@ export const EXTRAS = [
 ];
 export const MEALS = [...MAIN_MEALS, ...EXTRAS];
 export const mealLabel = (id) => MEALS.find((m) => m.id === id)?.label ?? '—';
+
+export const DEFAULT_SCHEDULE = {
+  breakfast: { start: '06:00', end: '09:00' },
+  lunch: { start: '12:00', end: '15:00' },
+  dinner: { start: '18:00', end: '21:00' },
+};
+export const SYSTEM_SETTINGS = {
+  schedule: DEFAULT_SCHEDULE,
+  extras: { night: true, water: true, dry: true },
+  dryReplacesLunch: true,
+};
+export const TIMEZONES = ['UTC+05:00', 'UTC+06:00'];
 
 export const ORGANIZATIONS = ['АО «Эмбамунайгаз»', 'ТОО «КазТрансСервис»', 'ТОО «БурСервис Восток»', 'ТОО «НефтеСпецСтрой»'];
 
@@ -52,65 +63,81 @@ export const PEOPLE = [
   allowed: ['breakfast', 'lunch', 'dinner'], distribution: [],
 }]);
 
-const SITES = ['Прорва', 'Кенбай', 'Доссор', 'Макат', 'Кульсары', 'Центральный узел'];
-export const POINTS = Array.from({ length: 32 }, (_, i) => {
-  const id = i + 1;
-  const base = { id, name: `Столовая №${id}`, site: SITES[i % 6], pc: 'online', channel: 'LAN', contact: `13:${String(5 + (i % 5)).padStart(2, '0')}`, dict: 13, queue: 0, terminals: { 'Т1': 'online', 'Т2': 'online' }, terminalLast: { 'Т1': '13:06', 'Т2': '13:02' } };
-  if (id === 12) return { ...base, pc: 'offline', channel: null, contact: '12:41', dict: 12, queue: 14, terminals: { 'Т1': 'unknown', 'Т2': 'unknown' }, terminalLast: { 'Т1': '12:39', 'Т2': '12:22' } };
-  if (id === 4) return { ...base, contact: '13:09', terminals: { 'Т1': 'offline', 'Т2': 'online' }, terminalLast: { 'Т1': '12:58', 'Т2': '13:02' } };
-  if (id === 23) return { ...base, pc: 'lagging', contact: '13:08', dict: 11, queue: 6 };
-  if (id === 7 || id === 19) return { ...base, channel: 'SIM', contact: id === 7 ? '13:09' : '13:08' };
-  return base;
-});
-export const pointName = (id) => POINTS.find((p) => p.id === id)?.name ?? `Точка ${id}`;
-export const pointSite = (id) => POINTS.find((p) => p.id === id)?.site ?? '';
+// ---------- Локации и столовые ----------
+export const LOCATIONS = [
+  { id: 'prorva', name: 'Прорва', region: 'Жылыойский район, Атырауская область' },
+  { id: 'kenbai', name: 'Кенбай', region: 'Жылыойский район, Атырауская область' },
+  { id: 'dossor', name: 'Доссор', region: 'Макатский район, Атырауская область' },
+  { id: 'makat', name: 'Макат', region: 'Макатский район, Атырауская область' },
+  { id: 'kulsary', name: 'Кульсары', region: 'Жылыойский район, Атырауская область' },
+  { id: 'center', name: 'Центральный узел', region: 'г. Атырау' },
+];
 
-// Учётные записи демо. Пароль у всех: demo
+export const CANTEENS = Array.from({ length: 32 }, (_, i) => {
+  const id = i + 1;
+  const loc = LOCATIONS[i % 6];
+  return {
+    id, name: `Столовая №${id}`, locationId: loc.id,
+    address: loc.id === 'center' ? `г. Атырау, ул. Валиханова, ${10 + i}` : `вахтовый посёлок ${loc.name}, корпус ${Math.floor(i / 6) + 1}`,
+    tz: 'UTC+05:00',
+    status: id === 30 ? 'inactive' : 'active',
+    schedule: structuredClone(id === 2 ? { ...DEFAULT_SCHEDULE, lunch: { start: '11:30', end: '14:30' } } : DEFAULT_SCHEDULE),
+    extras: { night: true, water: true, dry: id !== 6 },
+  };
+});
+export const STATUS_LABEL = { active: ['Работает', 'green'], inactive: ['Не работает', 'grey'] };
+
+// ---------- Оборудование ----------
+// У каждой работающей столовой — мини-ПК и два терминала Face ID. Мини-ПК не обязателен: столовую можно завести заранее.
+const pad = (n, l = 4) => String(n).padStart(l, '0');
+export const DEVICES = CANTEENS.flatMap((c) => {
+  if (c.id === 30) return [];
+  const pcOff = c.id === 12;
+  const contact = pcOff ? '12:41' : `13:${pad(5 + (c.id % 5), 2)}`;
+  return [
+    { id: `pc-${c.id}`, type: 'pc', name: `Мини-ПК · ${c.name}`, model: 'Intel NUC 13 Pro', serial: `MPC-24-${pad(c.id)}`, ip: `10.20.${c.id}.10`, canteenId: c.id, status: pcOff ? 'offline' : 'online', lastSeen: contact, queue: pcOff ? 14 : c.id === 23 ? 6 : 0, connectedAt: '2026-09-01' },
+    { id: `t-${c.id}-1`, type: 'terminal', name: 'Терминал Т1', model: 'Hikvision DS-K1T343', serial: `FT-24-${pad(c.id * 2 - 1)}`, ip: `10.20.${c.id}.21`, canteenId: c.id, status: pcOff || c.id === 4 ? 'offline' : 'online', lastSeen: c.id === 4 ? '12:58' : pcOff ? '12:39' : '13:06', connectedAt: '2026-09-01' },
+    { id: `t-${c.id}-2`, type: 'terminal', name: 'Терминал Т2', model: 'Hikvision DS-K1T343', serial: `FT-24-${pad(c.id * 2)}`, ip: `10.20.${c.id}.22`, canteenId: c.id, status: pcOff ? 'offline' : 'online', lastSeen: pcOff ? '12:22' : '13:02', connectedAt: '2026-09-01' },
+  ];
+}).concat([
+  // На складе: ещё не привязаны
+  { id: 'pc-new-1', type: 'pc', name: 'Мини-ПК · резерв', model: 'Intel NUC 13 Pro', serial: 'MPC-24-0041', ip: '', canteenId: null, status: 'offline', lastSeen: '', queue: 0, connectedAt: '2026-10-10' },
+  { id: 't-new-1', type: 'terminal', name: 'Терминал · резерв', model: 'Hikvision DS-K1T343', serial: 'FT-24-0081', ip: '', canteenId: null, status: 'offline', lastSeen: '', connectedAt: '2026-10-10' },
+]);
+export const DEVICE_TYPE = { pc: 'Мини-ПК', terminal: 'Терминал Face ID' };
+export const DEVICE_MODELS = { pc: ['Intel NUC 13 Pro', 'Lenovo ThinkCentre M70q'], terminal: ['Hikvision DS-K1T343', 'ZKTeco SpeedFace V5L'] };
+
+// ---------- Учётные записи демо. Пароль у всех: demo ----------
 export const ADMIN_USERS = [
   { login: 'admin', role: 'admin', name: 'Демо-администратор' },
-  { login: 'engineer', role: 'engineer', name: 'Демо-инженер' },
-  { login: 'buh', role: 'accountant', name: 'Демо-бухгалтер' },
+  { login: 'tech', role: 'tech', name: 'Демо-техадмин' },
+  { login: 'customer', role: 'customer', name: 'Представитель заказчика' },
   { login: 'blocked', role: 'admin', name: 'Отключённая учётка', disabled: true },
 ];
 export const OPERATORS = [
   { login: 'operator', name: 'Демо-оператор', manual: true },
   { login: 'operator2', name: 'Оператор без права ручной выдачи', manual: false },
 ];
-export const ROLE_LABEL = { admin: 'Администратор', engineer: 'Инженер', accountant: 'Бухгалтерия' };
+export const ROLE_LABEL = { admin: 'Администратор', tech: 'Техадмин', customer: 'Заказчик' };
+export const ROLES = Object.keys(ROLE_LABEL);
 
-// Матрица прав — предложение на согласование (макет Roles)
+// Матрица прав — предложение на согласование
 export const RIGHTS = [
-  { id: 'journal', label: 'Журнал событий', admin: 'Просмотр', engineer: 'Просмотр', accountant: 'Просмотр' },
-  { id: 'correction', label: 'Корректировка записи', admin: 'Создание', engineer: 'Нет', accountant: 'Нет' },
-  { id: 'employees', label: 'Карточка сотрудника', admin: 'Полный', engineer: 'Нет', accountant: 'Просмотр' },
-  { id: 'photo', label: 'Фото для Face ID', admin: 'Полный', engineer: 'Нет', accountant: 'Нет' },
-  { id: 'settings', label: 'Настройки питания', admin: 'Полный', engineer: 'Просмотр', accountant: 'Нет' },
-  { id: 'monitor', label: 'Мониторинг точек', admin: 'Просмотр', engineer: 'Просмотр', accountant: 'Нет' },
-  { id: 'finance', label: 'Реестр и взаиморасчёты', admin: 'Просмотр', engineer: 'Нет', accountant: 'Просмотр' },
+  { id: 'journal', label: 'Журнал событий', admin: 'Просмотр', tech: 'Просмотр', customer: 'Нет' },
+  { id: 'correction', label: 'Корректировка записи', admin: 'Создание', tech: 'Нет', customer: 'Нет' },
+  { id: 'employees', label: 'Сотрудники и допуски', admin: 'Полный', tech: 'Нет', customer: 'Нет' },
+  { id: 'photo', label: 'Фото для Face ID', admin: 'Полный', tech: 'Нет', customer: 'Нет' },
+  { id: 'locations', label: 'Локации, столовые, расписание', admin: 'Полный', tech: 'Полный', customer: 'Нет' },
+  { id: 'devices', label: 'Подключение оборудования', admin: 'Просмотр', tech: 'Полный', customer: 'Нет' },
+  { id: 'settings', label: 'Общие настройки', admin: 'Просмотр', tech: 'Полный', customer: 'Нет' },
+  { id: 'monitor', label: 'Мониторинг', admin: 'Просмотр', tech: 'Просмотр', customer: 'Просмотр' },
+  { id: 'reports', label: 'Статистика и выгрузка отчётов', admin: 'Полный', tech: 'Нет', customer: 'Полный' },
 ];
 export const can = (role, right, level = 'any') => {
   const v = RIGHTS.find((r) => r.id === right)?.[role];
   if (!v || v === 'Нет') return false;
   if (level === 'edit') return v === 'Полный' || v === 'Создание';
   return true;
-};
-
-export const SETTINGS_LEVELS = [
-  { id: 'system', label: 'Вся система', depth: 0 },
-  { id: 'field:Прорва', label: 'Месторождение Прорва', depth: 1, parent: 'system' },
-  { id: 'point:1', label: 'Столовая №1', depth: 2, parent: 'field:Прорва' },
-  { id: 'term:1:Т1', label: 'Терминал Т1', depth: 3, parent: 'point:1' },
-  { id: 'term:1:Т2', label: 'Терминал Т2', depth: 3, parent: 'point:1' },
-  { id: 'field:Кенбай', label: 'Месторождение Кенбай', depth: 1, parent: 'system' },
-];
-export const SYSTEM_SETTINGS = {
-  breakfast: { start: '06:00', end: '09:00' },
-  lunch: { start: '12:00', end: '15:00' },
-  dinner: { start: '18:00', end: '21:00' },
-  extras: { night: true, water: true, dry: true },
-  dryReplacesLunch: true,
-  syncInterval: 5,
-  tz: 'UTC+05:00',
 };
 
 export const dateLabel = (d) => d.split('-').reverse().join('.');

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { IconSearch, IconCircleCheck, IconAlertTriangle, IconLock } from '@tabler/icons-react';
-import { EXTRAS, mealLabel, pointName, pointSite } from '../data.js';
+import { mealLabel } from '../data.js';
 import * as S from '../store.js';
 import { Button, Avatar, Checkbox } from '../ui.jsx';
 
@@ -14,7 +14,7 @@ export function Manual() {
     <section className="panel manual" aria-label="Ручная операция">
       <header className="manual-head">
         <h2>Ручная операция</h2>
-        <Button onClick={S.manualClose}>{finished ? 'Вернуться к терминалам' : 'Закрыть без выдачи'}</Button>
+        <Button onClick={S.manualClose}>{finished ? 'Вернуться к раздаче' : 'Закрыть без выдачи'}</Button>
       </header>
       {!finished && (
         <ol className="steps">
@@ -57,7 +57,7 @@ function StepMeal() {
   const s = S.useStore();
   const m = s.manual;
   const main = S.mainMealNow(s);
-  const options = [...(main ? [main] : []), ...EXTRAS];
+  const options = [...(main ? [main] : []), ...S.extrasHere(s)];
   const ok = m.meal && m.basis && (m.basis !== 'other' || m.comment.trim());
   return (
     <>
@@ -91,7 +91,7 @@ function Summary({ extra = [] }) {
     ['Вид питания', mealLabel(m.meal)],
     ['Основание', basis],
     ['Оператор', s.operator.name],
-    ['Точка', `${pointName(1)} · ${pointSite(1)}`],
+    ['Столовая', `${S.pointName(S.HERE)} · ${S.pointSite(S.HERE)}`],
     ['Источник', 'Планшет, вручную · без события терминала'],
     ...extra,
   ];
@@ -144,7 +144,7 @@ function Limit() {
           <div><dt>Результат</dt><dd>Отказано</dd></div>
         </dl>
       </div>
-      <footer className="manual-foot"><span /><Button kind="primary" size="xl" onClick={S.manualClose}>Вернуться к терминалам</Button></footer>
+      <footer className="manual-foot"><span /><Button kind="primary" size="xl" onClick={S.manualClose}>Вернуться к раздаче</Button></footer>
     </>
   );
 }
@@ -157,7 +157,7 @@ function Denied() {
         <div className="outcome red"><IconLock size={30} /><div><h3>Ручная операция недоступна</h3><p>У вашей учётной записи нет права на ручную выдачу. Обратитесь к ответственному на точке.</p></div></div>
         <dl className="kv">
           <div><dt>Пользователь</dt><dd>{s.operator.name}</dd></div>
-          <div><dt>Точка</dt><dd>{pointName(1)} · {pointSite(1)}</dd></div>
+          <div><dt>Столовая</dt><dd>{S.pointName(S.HERE)} · {S.pointSite(S.HERE)}</dd></div>
         </dl>
       </div>
       <footer className="manual-foot"><span /><Button kind="primary" size="xl" onClick={S.manualClose}>Понятно</Button></footer>

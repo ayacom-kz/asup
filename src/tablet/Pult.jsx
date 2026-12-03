@@ -2,7 +2,7 @@ import { IconExternalLink, IconUserQuestion } from '@tabler/icons-react';
 import { DEMO_TIMES } from '../data.js';
 import * as S from '../store.js';
 
-// Демо-пульт: имитирует терминалы, время и связь. Не входит в интерфейс оператора.
+// Демо-пульт: имитирует терминал, время и связь. Не входит в интерфейс оператора.
 export function Pult({ links = true }) {
   const s = S.useStore();
   const mode = s.pultMode ?? 'meal';
@@ -10,7 +10,7 @@ export function Pult({ links = true }) {
   const inCenter = s.center.filter((r) => s.local.some((l) => l.eventId === r.eventId)).length;
   const pending = S.pendingCount(s);
   const people = s.people.filter((p) => p.photo);
-  const busy = s.term[s.station]?.phase === 'pending';
+  const busy = s.scan?.phase === 'pending';
   const tap = (id) => (mode === 'pass' ? S.terminalEvent(id) : S.recognize(id));
   return (
     <section className="pult" aria-label="Демо-пульт">
@@ -19,20 +19,16 @@ export function Pult({ links = true }) {
         <span className="pult-count" title="Сверка точки и центра по eventId">На точке: {local} · в центре: {inCenter} · ожидают: {pending}</span>
       </div>
       <div className="pult-row">
-        <span className="pult-label">Терминал</span>
-        <div className="seg">
-          {['Т1', 'Т2'].map((t) => <button type="button" key={t} className={s.station === t ? 'on' : ''} onClick={() => S.selectStation(t)}>{t}</button>)}
-        </div>
         <span className="pult-label">Событие</span>
         <div className="seg">
-          <button type="button" className={mode === 'meal' ? 'on' : ''} onClick={() => S.set({ pultMode: 'meal' })} title="Распознавание и проверка права на питание">Выдача</button>
-          <button type="button" className={mode === 'pass' ? 'on' : ''} onClick={() => S.set({ pultMode: 'pass' })} title="Тестовое событие терминала без выдачи (сценарий 1)">Только событие терминала</button>
+          <button type="button" className={mode === 'meal' ? 'on' : ''} onClick={() => S.set({ pultMode: 'meal' })} title="Сканирование и проверка допуска">Раздача</button>
+          <button type="button" className={mode === 'pass' ? 'on' : ''} onClick={() => S.set({ pultMode: 'pass' })} title="Тестовое событие терминала без выдачи">Только событие терминала</button>
         </div>
       </div>
       <div className="pult-row">
-        <span className="pult-label">Подходит к {s.station}:</span>
+        <span className="pult-label">Сканирует лицо:</span>
         {people.map((p) => (
-          <button type="button" key={p.id} className="face-btn" onClick={() => tap(p.id)} disabled={busy || !s.operator} title={`${p.short} · ${p.id}`} aria-label={`Подходит: ${p.short}`}>
+          <button type="button" key={p.id} className="face-btn" onClick={() => tap(p.id)} disabled={busy || !s.operator} title={`${p.short} · ${p.id}`} aria-label={`Сканирует: ${p.short}`}>
             <img src={p.photo} alt="" /><span>{p.short.split(' ')[0]}</span>
           </button>
         ))}
@@ -49,7 +45,7 @@ export function Pult({ links = true }) {
         </div>
         <button type="button" className="btn" onClick={S.redeliver}>Повторить доставку</button>
         <label className="pult-check"><input type="checkbox" checked={!!s.hold} onChange={(e) => S.setHold(e.target.checked)} />Держать результат</label>
-        <button type="button" className="btn" onClick={S.clearScreens}>Сбросить экраны</button>
+        <button type="button" className="btn" onClick={S.clearScreens}>Сбросить экран</button>
         <button type="button" className="btn" onClick={() => { if (confirmReset()) S.resetAll(); }}>Начать заново</button>
       </div>
       {!s.operator && <p className="pult-warn">Оператор не вошёл: войдите на экране планшета (operator / demo).</p>}
@@ -57,8 +53,7 @@ export function Pult({ links = true }) {
       {links && (
         <div className="pult-links">
           <a href="#/admin/journal" target="_blank" rel="noreferrer">Админка: журнал <IconExternalLink size={14} /></a>
-          <a href="#/display/t1" target="_blank" rel="noreferrer">Настенный дисплей Т1 <IconExternalLink size={14} /></a>
-          <a href="#/display/t2" target="_blank" rel="noreferrer">Настенный дисплей Т2 <IconExternalLink size={14} /></a>
+          <a href="#/display" target="_blank" rel="noreferrer">Настенный дисплей <IconExternalLink size={14} /></a>
           <a href="#/stand">Стенд: всё на одном экране</a>
           <a href="#/">Каталог экранов</a>
         </div>
