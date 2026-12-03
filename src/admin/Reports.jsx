@@ -15,9 +15,9 @@ const statusOf = (r) => (r.result === 'refused' ? 'refused' : r.cancelled ? 'can
 const STATUS = { issued: ['Выдано', 'green'], refused: ['Отказано', 'yellow'], cancelled: ['Отменено', 'red'] };
 
 // Отчёт по выдачам: фильтры, итоги по видам питания и по организациям, выгрузка в Excel
-export function Reports() {
+export function Reports({ demo }) {
   const s = S.useStore();
-  const [f, setF] = useState(INIT);
+  const [f, setF] = useState(demo === 'empty' ? { ...INIT, period: 'today', org: ORGANIZATIONS[3], result: 'cancelled' } : INIT);
   const up = (patch) => setF((x) => ({ ...x, ...patch }));
   const canteens = s.canteens.filter((c) => f.loc === 'all' || c.locationId === f.loc);
   const rows = s.center.filter((r) => r.kind === 'meal').map((r) => ({ r, p: S.person(s, r.employeeId), c: S.canteen(s, r.pointId) })).filter(({ r, p, c }) =>
@@ -82,7 +82,7 @@ export function Reports() {
 
       <section className="panel table-wrap">
         <h3 className="tbl-title">Выдачи · {rows.length} {S.plural(rows.length, 'запись', 'записи', 'записей')}</h3>
-        <table className="tbl">
+        <table className="tbl rows-link">
           <thead><tr><th>Дата и время</th><th>Столовая</th><th>Сотрудник</th><th>Организация</th><th>Вид питания</th><th>Результат</th></tr></thead>
           <tbody>
             {rows.map(({ r, p }) => (

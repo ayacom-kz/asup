@@ -24,8 +24,8 @@ function TabLogin() {
   const s = S.useStore();
   const [login, setLogin] = useState('operator');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const submit = (e) => { e.preventDefault(); const r = S.operatorLogin(login, password); setError(r ? 'Неверный логин или пароль' : ''); };
+  const error = s.tabLoginError ? 'Неверный логин или пароль' : '';
+  const submit = (e) => { e.preventDefault(); S.operatorLogin(login, password); };
   return (
     <div className="tab-login">
       <form className="login-card" onSubmit={submit}>
@@ -60,9 +60,9 @@ function TabHeader() {
       <Button size="lg" icon={IconList} onClick={() => S.setJournalOpen(!s.journalOpen)} disabled={!!s.manual} aria-pressed={s.journalOpen}>Журнал</Button>
       <Button size="lg" onClick={S.manualOpen} disabled={!!s.manual}>Ручная операция</Button>
       <Button size="lg" kind="primary" onClick={() => S.setReport(true)}>Отчёт</Button>
-      <button type="button" className={`chip ${chip.cls}`} onClick={S.syncNow} title="Синхронизировать сейчас">
+      <div className={`chip ${chip.cls}`}>
         <small>{chip.label}</small><b>{sending && <Spinner size={12} />} {chip.value}</b>
-      </button>
+      </div>
       <Button size="lg" icon={IconLogout} onClick={S.operatorLogout} title={s.operator.name}>Выйти</Button>
     </header>
   );
@@ -89,7 +89,7 @@ function ServeCard() {
   let tone = '';
   if (sc?.phase === 'pending') tone = 'blue';
   else if (sc?.phase === 'done') tone = sc.unknown ? 'grey' : sc.pass ? 'blue' : res ? (res.ok ? 'green' : 'red') : 'blue';
-  const canPick = sc?.phase === 'done' && sc.employeeId && !sc.pass && !sc.extra;
+  const canPick = sc?.phase === 'done' && sc.employeeId && !sc.pass && !sc.extra && !sc.main;
   return (
     <section className={`panel serve ${tone && 'ring-' + tone}`} aria-label="Раздача питания">
       <header className="serve-head">

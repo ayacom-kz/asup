@@ -77,13 +77,14 @@ test('3. Нет связи → записи локально → восстан�
   S.recognize('P10001');
   await sleep(1000);
   S.finishScan();
+  S.setTime('23:30'); // доппитание выдаётся вне основного приёма
   S.recognize('P10003');
   await sleep(1000);
   S.pickExtra('water');
   let s = S.getState();
   const ids = s.local.filter((r) => r.createdOffline).map((r) => r.eventId);
-  assert.equal(ids.length, 5, 'два события терминала, два обеда, вода');
-  assert.equal(S.pendingCount(s), 5);
+  assert.equal(ids.length, 4, 'два события терминала, обед, вода');
+  assert.equal(S.pendingCount(s), 4);
   ids.forEach((id) => assert.equal(centerHas(id), 0, 'пока нет связи, центр записей не видит'));
   S.setLink('lan');
   await sleep(1700);

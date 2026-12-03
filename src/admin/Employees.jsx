@@ -13,9 +13,9 @@ const DIST = {
   revoking: ['Отзывается', 'blue'], revoked: ['Отозвано', 'grey'],
 };
 
-export function Employees() {
+export function Employees({ initialQ }) {
   const s = S.useStore();
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(initialQ || '');
   const [org, setOrg] = useState('all');
   const list = s.people.filter((p) => (org === 'all' || p.org === org) && `${p.name} ${p.id} ${p.department} ${p.card}`.toLowerCase().includes(q.toLowerCase()));
   const exportXls = () => downloadSheet(list.map((p) => ({ 'ID': p.id, 'ФИО': p.name, 'Организация': p.org, 'Подразделение': p.department, 'Карта': p.card, 'Статус': STATUS[p.status][0], 'Фото': p.photo ? `v${p.photoVersion}` : 'нет', 'Допуски': p.allowed.map(mealLabel).join(', ') })), 'Сотрудники_ДЕМО');
@@ -31,7 +31,7 @@ export function Employees() {
         <span className="spacer" /><span className="muted">{list.length} сотрудников</span>
       </div>
       <div className="panel table-wrap">
-        <table className="tbl">
+        <table className="tbl rows-link">
           <thead><tr><th>Сотрудник</th><th>Организация</th><th>Подразделение</th><th>Карта</th><th>Фото Face ID</th><th>Статус</th><th aria-label="Открыть" /></tr></thead>
           <tbody>
             {list.map((p) => (
@@ -53,15 +53,15 @@ export function Employees() {
 
 export function Employee({ id, mode, query }) {
   const s = S.useStore();
-  if (id === 'new') return can(s.admin.role, 'employees', 'edit') ? <NewEmployee /> : <NotFound />;
+  if (id === 'new') return can(s.admin.role, 'employees', 'edit') ? <NewEmployee demo={query?.get('demo')} /> : <NotFound />;
   return <EmployeeCard id={id} mode={mode} query={query} />;
 }
 
-function NewEmployee() {
+function NewEmployee({ demo }) {
   return (
     <>
       <PageHead title="Новый сотрудник" back={['#/admin/employees', 'К списку сотрудников']} />
-      <div className="emp-main narrow"><EmployeeForm p={null} /></div>
+      <div className="emp-main narrow"><EmployeeForm p={null} demo={demo} /></div>
     </>
   );
 }
@@ -70,7 +70,7 @@ function EmployeeCard({ id, mode, query }) {
   const s = S.useStore();
   const p = s.people.find((x) => x.id === id);
   const [confirmDel, setConfirmDel] = useState(query?.get('confirm') === 'delete');
-  const [confirmBlock, setConfirmBlock] = useState(false);
+  const [confirmBlock, setConfirmBlock] = useState(query?.get('confirm') === 'block');
   const file = useRef(null);
   if (!p) return <NotFound />;
   const role = s.admin.role;
@@ -107,7 +107,7 @@ function EmployeeCard({ id, mode, query }) {
           </dl>
         </aside>
         <div className="emp-main">
-          {editing ? <EmployeeForm p={p} demoCard={query?.get('card')} /> : (
+          {editing ? <EmployeeForm p={p} demoCard={query?.get('card')} demo={query?.get('demo')} /> : (
             <>
               <section className="panel">
                 <div className="sec-head">
@@ -180,13 +180,13 @@ function AllowedView({ allowed }) {
 }
 
 // Форма карточки: и для нового сотрудника, и для изменения существующего
-function EmployeeForm({ p, demoCard }) {
+function EmployeeForm({ p, demoCard, demo }) {
   const isNew = !p;
   const [form, setForm] = useState(isNew
-    ? { name: '', org: ORGANIZATIONS[0], department: '', card: '', status: 'active', allowed: MAIN_MEALS.map((m) => m.id), consent: false, photo: null }
+    ? { name: '', org: ORGANIZATIONS[0], department: '', card: '', status: 'active', allowed: demo === 'errors' ? [] : MAIN_MEALS.map((m) => m.id), consent: false, photo: null }
     : { name: p.name, card: demoCard ?? p.card, department: p.department, org: p.org, status: p.status, allowed: [...p.allowed] });
-  const [errors, setErrors] = useState(demoCard ? { card: 'Эта активная карта уже привязана к другому сотруднику' } : {});
-  const [saveError, setSaveError] = useState(false);
+  const [errors, setErrors] = useState(demoCard ? { card: 'Эта активная карта уже привязана к другому сотруднику' } : demo === 'errors' ? { name: 'Укажите фамилию и имя', allowed: 'Отметьте хотя бы один вид питания' } : {});
+  const [saveError, setSaveError] = useState(demo === 'save');
   const [saving, setSaving] = useState(false);
   const file = useRef(null);
   const up = (patch) => setForm((f) => ({ ...f, ...patch }));

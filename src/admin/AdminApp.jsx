@@ -38,14 +38,14 @@ export function AdminApp({ parts, query }) {
   else if (section === 'roles') content = <Roles />;
   else if (!navItem) content = <NotFound />;
   else if (!can(role, navItem.right)) content = <Forbidden />;
-  else if (section === 'journal') content = id === 'conflict' ? <JournalConflict /> : <Journal openId={id} initialFilter={query.get('filter')} />;
-  else if (section === 'employees') content = id ? <Employee key={id + (sub || '')} id={id} mode={sub} query={query} /> : <Employees />;
+  else if (section === 'journal') content = id === 'conflict' ? <JournalConflict /> : <Journal openId={id} correct={sub === 'correct'} demo={query.get('demo')} initialFilter={query.get('filter')} />;
+  else if (section === 'employees') content = id ? <Employee key={id + (sub || '')} id={id} mode={sub} query={query} /> : <Employees initialQ={query.get('q')} />;
   else if (section === 'locations') content = <Locations query={query} />;
   else if (section === 'canteens') content = <Canteen key={id + (sub || '')} id={id} mode={sub} query={query} />;
   else if (section === 'devices') content = <Devices query={query} />;
   else if (section === 'settings') content = <Settings demo={query.get('demo')} />;
-  else if (section === 'monitor') content = <Monitor />;
-  else if (section === 'reports') content = <Reports />;
+  else if (section === 'monitor') content = <Monitor initialFilter={query.get('filter')} />;
+  else if (section === 'reports') content = <Reports demo={query.get('demo')} />;
 
   return (
     <div className="admin">
@@ -67,7 +67,7 @@ export function AdminApp({ parts, query }) {
         )}
         <main className="admin-main">{content}</main>
       </div>
-      <DemoPanel />
+      {!S.isScreenMode() && <DemoPanel />}
     </div>
   );
 }
@@ -121,7 +121,7 @@ function Login({ initialError }) {
         <Button kind="primary" size="lg" type="submit">{error === 'offline' ? 'Повторить вход' : 'Войти'}</Button>
         <p className="muted small">Нет доступа или забыли пароль — обратитесь к администратору системы.</p>
       </form>
-      <DemoPanel />
+      {!S.isScreenMode() && <DemoPanel />}
     </div>
   );
 }

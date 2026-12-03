@@ -4,7 +4,13 @@ import { useSyncExternalStore } from 'react';
 import { DEMO_DATE, EXTRAS, PEOPLE, LOCATIONS, CANTEENS, DEVICES, SYSTEM_SETTINGS, ADMIN_USERS, OPERATORS, RESULT_MS, mealLabel } from './data.js';
 import { uuid, at, hhmm, seedLocal, seedCenter, sortJournal, acceptBatch, currentMainMeal, checkEligibility, validateSchedule, scheduleSummaryError } from './logic.js';
 
-const KEY = 'asup-prototype-v2';
+// Прототип по экранам, экспорт и канва работают отдельно от живого демо: своё хранилище, без таймеров
+const LIVE_KEY = 'asup-prototype-v2';
+const SCREENS_KEY = 'asup-screens-v1';
+let screenMode = /^#\/(proto|export)/.test(globalThis.location?.hash ?? '');
+let frozen = screenMode;
+const KEY_ = () => (screenMode ? SCREENS_KEY : LIVE_KEY);
+export const isScreenMode = () => screenMode;
 const RECOGNIZE_MS = 900;
 const DELIVERY_MS = 1500;
 export const HERE = 1; // планшет стоит в столовой №1
@@ -20,6 +26,7 @@ export function initialState() {
     sentBanner: 0,
     operator: null,
     scan: null, // состояние зоны сканирования на планшете
+    tabLoginError: '',
     extra: '', // выбранное оператором дополнительное питание
     manual: null,
     report: false,
@@ -46,12 +53,12 @@ export function initialState() {
 
 let state = load();
 const listeners = new Set();
-const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(KEY) : null;
+const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(LIVE_KEY) : null;
 const timers = {};
 
 function load() {
   try {
-    const raw = globalThis.localStorage?.getItem(KEY);
+    const raw = globalThis.localStorage?.getItem(KEY_());
     if (raw) return { ...initialState(), ...JSON.parse(raw) };
   } catch { /* повреждённые данные — начинаем заново */ }
   return initialState();
@@ -62,19 +69,19 @@ function emit() { listeners.forEach((l) => l()); }
 export function set(patch) {
   const next = typeof patch === 'function' ? patch(state) : patch;
   state = { ...state, ...next };
-  try { globalThis.localStorage?.setItem(KEY, JSON.stringify(state)); } catch { /* квота */ }
-  channel?.postMessage(state);
+  try { globalThis.localStorage?.setItem(KEY_(), JSON.stringify(state)); } catch { /* квота */ }
+  if (!screenMode) channel?.postMessage(state);
   emit();
 }
 
-if (channel) { channel.onmessage = (e) => { state = e.data; emit(); }; channel.unref?.(); } // unref: не держать процесс в тестах
+if (channel) { channel.onmessage = (e) => { if (!screenMode) { state = e.data; emit(); } }; channel.unref?.(); } // unref: не держать процесс в тестах
 
 export const getState = () => state;
 export function useStore(selector = (s) => s) {
   return selector(useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => state));
 }
 
-function later(key, ms, fn) { clearTimeout(timers[key]); timers[key] = setTimeout(fn, ms); }
+function later(key, ms, fn) { clearTimeout(timers[key]); if (!frozen) timers[key] = setTimeout(fn, ms); }
 function stopAll() { Object.values(timers).forEach(clearTimeout); }
 function say(msg) { set((s) => ({ log: [msg, ...s.log].slice(0, 30) })); }
 const nowSec = () => String(new Date().getSeconds()).padStart(2, '0');
@@ -85,6 +92,10 @@ const knownRecords = (s) => {
 };
 
 export function resetAll() { stopAll(); state = initialState(); set({}); }
+
+// Режим экранов (прототип по экранам, выгрузка): отдельное хранилище, без таймеров и без синхронизации вкладок
+export function enterScreenMode() { if (screenMode) return; stopAll(); screenMode = true; frozen = true; state = initialState(); emit(); }
+export function exitScreenMode() { if (!screenMode) return; stopAll(); screenMode = false; frozen = false; state = load(); emit(); }
 
 // ---------- Справочники: столовые и локации ----------
 export const canteen = (s, id) => s.canteens.find((c) => c.id === Number(id));
@@ -124,6 +135,11 @@ export function flush() {
   const batch = s.local.filter((r) => r.syncStatus !== 'accepted');
   if (!batch.length) return;
   const ids = batch.map((r) => r.eventId);
+  if (frozen) { // экран-состояние: центр принимает сразу, без анимации отправки
+    const res = acceptBatch(s.center, batch, at(`${s.time}:00`));
+    set({ center: res.center, local: s.local.map((r) => (ids.includes(r.eventId) ? { ...r, syncStatus: 'accepted' } : r)), lastSync: s.time });
+    return;
+  }
   const recovering = batch.some((r) => r.createdOffline);
   set((st) => ({ local: st.local.map((r) => (ids.includes(r.eventId) ? { ...r, syncStatus: 'sending' } : r)), receiving: ids, syncNote: '', recovering, sentBanner: 0 }));
   later('send', DELIVERY_MS, () => {
@@ -178,7 +194,14 @@ export function recognize(employeeId) {
   if (s.scan?.phase === 'pending') return;
   clearTimeout(timers.scan);
   set({ scan: { phase: 'pending', employeeId }, extra: '' });
-  later('scan', RECOGNIZE_MS, () => {
+  later('scan', RECOGNIZE_MS, () => finishScan_(employeeId));
+}
+
+// Мгновенное распознавание: для экранов-состояний
+export function scanNow(employeeId) { set({ scan: { phase: 'pending', employeeId }, extra: '' }); finishScan_(employeeId); }
+
+function finishScan_(employeeId) {
+  {
     const st = getState();
     const p = employeeId ? person(st, employeeId) : null;
     const records = [{ terminal: TERMINAL, employeeId: p ? employeeId : null, kind: 'terminal', result: p ? 'recognized' : 'unrecognized', meal: null, source: 'terminal' }];
@@ -196,13 +219,13 @@ export function recognize(employeeId) {
     else if (main) say(`${p.short}: ${main.ok ? 'разрешено — ' + mealLabel(main.meal).toLowerCase() : 'отказано — ' + main.reason.toLowerCase()}${offline ? ' (сохранено на точке)' : ''}.`);
     else say(`${p.short} распознан. Основного приёма нет — оператор выбирает дополнительное питание.`);
     autoClear();
-  });
+  }
 }
 
 export function pickExtra(id) {
   const s = getState();
   const sc = s.scan;
-  if (!sc || sc.phase !== 'done' || !sc.employeeId || sc.extra || sc.pass) return;
+  if (!sc || sc.phase !== 'done' || !sc.employeeId || sc.extra || sc.pass || sc.main) return;
   const p = person(s, sc.employeeId);
   const res = checkEligibility(p, id, knownRecords(s), rules(s));
   addRecords([{ terminal: TERMINAL, employeeId: p.id, kind: 'meal', result: res.ok ? 'issued' : 'refused', meal: id, reason: res.reason, detail: res.detail, source: 'terminal', operatorChoice: true }]);
@@ -236,8 +259,8 @@ export function terminalEvent(employeeId) {
 // ---------- Оператор и ручная операция ----------
 export function operatorLogin(login, password) {
   const op = OPERATORS.find((o) => o.login === login.trim());
-  if (!op || password !== 'demo') return 'invalid';
-  set({ operator: op });
+  if (!op || password !== 'demo') { set({ tabLoginError: 'invalid' }); return 'invalid'; }
+  set({ operator: op, tabLoginError: '' });
   say(`Вход оператора: ${op.name}.`);
   return null;
 }
@@ -246,7 +269,7 @@ export function operatorLogout() { stopAll(); set({ operator: null, manual: null
 export function manualOpen() {
   const s = getState();
   finishScan();
-  set({ journalOpen: false, manual: s.operator?.manual ? { step: 1, employeeId: null, meal: mainMealNow(s)?.id ?? '', basis: '', comment: '', verified: false } : { step: 'denied' } });
+  set({ journalOpen: false, manual: s.operator?.manual ? { step: 1, q: '', employeeId: null, meal: mainMealNow(s)?.id ?? '', basis: '', comment: '', verified: false } : { step: 'denied' } });
 }
 export const manualPatch = (patch) => set((s) => ({ manual: { ...s.manual, ...patch } }));
 export const manualClose = () => set({ manual: null });

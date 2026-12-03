@@ -1,4 +1,4 @@
-import { IconDeviceDesktop, IconDeviceTablet, IconDeviceTv, IconPresentation, IconExternalLink, IconRefresh } from '@tabler/icons-react';
+import { IconDeviceDesktop, IconDeviceTablet, IconDeviceTv, IconPresentation, IconExternalLink, IconRefresh, IconPlayerPlay, IconLayoutGrid } from '@tabler/icons-react';
 import * as S from '../store.js';
 import { go } from '../router.js';
 import { Logo, Button } from '../ui.jsx';
@@ -23,8 +23,12 @@ export function Catalog() {
         <Button icon={IconRefresh} onClick={() => S.resetAll()}>Сбросить демо-данные</Button>
       </header>
 
+      <section className="cat-entry two">
+        <a className="entry primary" href="#/proto"><IconPlayerPlay size={30} /><b>Прототип по экранам</b><span>Все экраны с номерами, переходы по кнопкам — как в Figma</span></a>
+        <a className="entry" href="#/canvas"><IconLayoutGrid size={30} /><b>Канва экранов</b><span>Все экраны статично, рядами по разделам</span></a>
+      </section>
       <section className="cat-entry">
-        <a className="entry primary" href="#/stand" onClick={(e) => { e.preventDefault(); if (!S.getState().operator) S.operatorLogin('operator', 'demo'); go('/stand'); }}>
+        <a className="entry" href="#/stand" onClick={(e) => { e.preventDefault(); if (!S.getState().operator) S.operatorLogin('operator', 'demo'); go('/stand'); }}>
           <IconPresentation size={30} /><b>Стенд для презентации</b><span>Планшет оператора + настенный дисплей + демо-пульт на одном экране</span>
         </a>
         <a className="entry" href="#/admin/journal"><IconDeviceDesktop size={30} /><b>Админка</b><span>Вход: admin / demo · tech · customer</span></a>

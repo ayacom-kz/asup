@@ -128,8 +128,8 @@ export const RIGHTS = [
   { id: 'employees', label: 'Сотрудники и допуски', admin: 'Полный', tech: 'Нет', customer: 'Нет' },
   { id: 'photo', label: 'Фото для Face ID', admin: 'Полный', tech: 'Нет', customer: 'Нет' },
   { id: 'locations', label: 'Локации, столовые, расписание', admin: 'Полный', tech: 'Полный', customer: 'Нет' },
-  { id: 'devices', label: 'Подключение оборудования', admin: 'Просмотр', tech: 'Полный', customer: 'Нет' },
-  { id: 'settings', label: 'Общие настройки', admin: 'Просмотр', tech: 'Полный', customer: 'Нет' },
+  { id: 'devices', label: 'Подключение оборудования', admin: 'Полный', tech: 'Полный', customer: 'Нет' },
+  { id: 'settings', label: 'Общие настройки', admin: 'Полный', tech: 'Полный', customer: 'Нет' },
   { id: 'monitor', label: 'Мониторинг', admin: 'Просмотр', tech: 'Просмотр', customer: 'Просмотр' },
   { id: 'reports', label: 'Статистика и выгрузка отчётов', admin: 'Полный', tech: 'Нет', customer: 'Полный' },
 ];

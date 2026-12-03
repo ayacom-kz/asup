@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px Inter, system-ui, sans-serif; margin: 0; padding: 16px; color: #131c2e; }
+  h1 { font-size: 15px; margin: 0 0 6px; }
+  p { margin: 0 0 12px; color: #566a8b; line-height: 1.45; }
+  label.pick { display: block; padding: 12px; border: 1px dashed #8ea2bd; border-radius: 8px; text-align: center; cursor: pointer; background: #f5fafd; }
+  label.pick:hover { border-color: #007fb0; }
+  input { display: none; }
+  .row { display: flex; gap: 8px; margin-top: 12px; }
+  button { flex: 1; min-height: 34px; border-radius: 7px; border: 1px solid #007fb0; background: #007fb0; color: #fff; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: #fff; color: #131c2e; border-color: #c9d5e5; }
+  #status { margin-top: 12px; min-height: 36px; color: #43557a; white-space: pre-wrap; }
+  #status.err { color: #8f2a22; }
+  .bar { height: 6px; background: #e1e9f2; border-radius: 3px; margin-top: 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: #00aeef; transition: width .2s; }
+</style>
+</head>
+<body>
+  <h1>Экраны АСУП из прототипа</h1>
+  <p>Выберите файл screens.json из папки плагина. Плагин построит все экраны на текущей странице и проставит переходы прототипа. Предыдущая версия экранов на странице заменяется.</p>
+  <label class="pick" id="pick">Выбрать screens.json<input type="file" id="file" accept=".json,application/json"></label>
+  <div class="row"><button id="build" disabled>Построить экраны</button><button class="ghost" id="close">Закрыть</button></div>
+  <div class="bar"><i id="bar"></i></div>
+  <div id="status"></div>
+<script>
+  let data = null;
+  const status = document.getElementById('status');
+  const say = (t, err) => { status.textContent = t; status.className = err ? 'err' : ''; };
+  document.getElementById('file').onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      data = JSON.parse(await f.text());
+      if (!data.screens || !data.sections) throw new Error('Это не файл экранов АСУП');
+      document.getElementById('pick').firstChild.textContent = f.name;
+      document.getElementById('build').disabled = false;
+      say(`Экранов: ${data.screens.length}, разделов: ${data.sections.length}. Выгружено ${new Date(data.generatedAt).toLocaleString('ru-RU')}.`);
+    } catch (err) { data = null; say(`Не удалось прочитать файл: ${err.message}`, true); }
+  };
+  document.getElementById('build').onclick = () => {
+    document.getElementById('build').disabled = true;
+    say('Строю экраны…');
+    parent.postMessage({ pluginMessage: { type: 'build', data } }, '*');
+  };
+  document.getElementById('close').onclick = () => parent.postMessage({ pluginMessage: { type: 'close' } }, '*');
+  onmessage = (e) => {
+    const m = e.data.pluginMessage;
+    if (!m) return;
+    if (m.type === 'progress') { document.getElementById('bar').style.width = `${Math.round((m.done / m.total) * 100)}%`; say(m.text); }
+    if (m.type === 'done') { document.getElementById('bar').style.width = '100%'; say(m.text); document.getElementById('build').disabled = false; }
+    if (m.type === 'error') { say(m.text, true); document.getElementById('build').disabled = false; }
+  };
+</script>
+</body>
+</html>

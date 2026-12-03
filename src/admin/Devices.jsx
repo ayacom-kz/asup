@@ -12,7 +12,7 @@ import { DEV_STATUS } from './Locations.jsx';
 export function Devices({ query }) {
   const s = S.useStore();
   const [q, setQ] = useState('');
-  const [type, setType] = useState('all');
+  const [type, setType] = useState(query.get('type') || 'all');
   const [status, setStatus] = useState('all');
   const [adding, setAdding] = useState(query.get('canteen') ? Number(query.get('canteen')) : query.get('add') ? true : false);
   const openId = query.get('open');
@@ -48,7 +48,7 @@ export function Devices({ query }) {
         <span className="spacer" /><span className="muted">{list.length} {S.plural(list.length, 'устройство', 'устройства', 'устройств')}</span>
       </div>
       <div className="panel table-wrap">
-        <table className="tbl">
+        <table className="tbl rows-link">
           <thead><tr><th>Устройство</th><th>Модель</th><th>Серийный номер</th><th>IP-адрес</th><th>Столовая</th><th>Статус</th><th>Последняя связь</th></tr></thead>
           <tbody>
             {list.map((d) => (
@@ -66,8 +66,8 @@ export function Devices({ query }) {
         </table>
         {!list.length && <p className="muted pad">Устройств по фильтру нет</p>}
       </div>
-      {adding !== false && <AddDevice canteenId={typeof adding === 'number' ? adding : null} onClose={() => { setAdding(false); if (query.get('canteen') || query.get('add')) go('/admin/devices'); }} />}
-      {open && <DeviceModal d={open} edit={edit} onClose={close} />}
+      {adding !== false && <AddDevice demo={query.get('demo')} canteenId={typeof adding === 'number' ? adding : null} onClose={() => { setAdding(false); if (query.get('canteen') || query.get('add')) go('/admin/devices'); }} />}
+      {open && <DeviceModal d={open} edit={edit} onClose={close} initialTarget={query.get('target') ? Number(query.get('target')) : null} />}
     </>
   );
 }
@@ -88,10 +88,10 @@ function CanteenSelect({ value, onChange, withEmpty = true }) {
 
 const pcOf = (s, canteenId) => s.devices.find((d) => d.type === 'pc' && d.canteenId === canteenId);
 
-function AddDevice({ canteenId, onClose }) {
+function AddDevice({ canteenId, onClose, demo }) {
   const s = S.useStore();
-  const [form, setForm] = useState({ type: canteenId && pcOf(s, canteenId) ? 'terminal' : 'pc', model: '', serial: '', ip: '', canteenId });
-  const [errors, setErrors] = useState({});
+  const [form, setForm] = useState({ type: canteenId && pcOf(s, canteenId) ? 'terminal' : 'pc', model: '', serial: demo === 'dup' ? 'MPC-24-0005' : '', ip: demo === 'dup' ? '10.20.40.10' : '', canteenId });
+  const [errors, setErrors] = useState(demo === 'dup' ? { serial: 'Устройство с таким серийным номером уже подключено' } : {});
   const [saveError, setSaveError] = useState(false);
   const up = (patch) => setForm((f) => ({ ...f, ...patch }));
   const model = form.model || DEVICE_MODELS[form.type][0];
@@ -118,9 +118,9 @@ function AddDevice({ canteenId, onClose }) {
   );
 }
 
-function DeviceModal({ d, edit, onClose }) {
+function DeviceModal({ d, edit, onClose, initialTarget }) {
   const s = S.useStore();
-  const [target, setTarget] = useState(d.canteenId);
+  const [target, setTarget] = useState(initialTarget ?? d.canteenId);
   const replaced = d.type === 'pc' && target && target !== d.canteenId ? pcOf(s, target) : null;
   const rows = [
     ['Тип', DEVICE_TYPE[d.type]],

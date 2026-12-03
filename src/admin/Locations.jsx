@@ -18,7 +18,7 @@ export function Locations({ query }) {
   const [q, setQ] = useState('');
   const [loc, setLoc] = useState(query.get('location') || 'all');
   const [status, setStatus] = useState('all');
-  const [editLoc, setEditLoc] = useState(query.get('add') === 'location' ? 'new' : null); // null | 'new' | location
+  const [editLoc, setEditLoc] = useState(query.get('add') === 'location' ? 'new' : query.get('edit') ? s.locations.find((l) => l.id === query.get('edit')) : null); // null | 'new' | location
   const edit = can(s.admin.role, 'locations', 'edit');
   const live = S.liveCanteens(s);
   const shown = s.locations.filter((l) => loc === 'all' || l.id === loc);
@@ -50,7 +50,7 @@ export function Locations({ query }) {
             </header>
             {list.length ? (
               <div className="table-wrap">
-                <table className="tbl">
+                <table className="tbl rows-link">
                   <thead><tr><th>Столовая</th><th>Часовой пояс</th><th>Расписание питания</th><th>Оборудование</th><th>Статус</th><th aria-label="Открыть" /></tr></thead>
                   <tbody>
                     {list.map((c) => (
@@ -149,7 +149,7 @@ function CanteenView({ c, tab, edit }) {
             {!c.pc && <div className="note">Мини-ПК не привязан: данные столовой не поступают в центр.</div>}
             {(c.pc || c.terminals.length > 0) && (
               <div className="table-wrap">
-                <table className="tbl compact">
+                <table className="tbl compact rows-link">
                   <thead><tr><th>Устройство</th><th>Модель</th><th>Серийный номер</th><th>IP-адрес</th><th>Статус</th><th>Последняя связь</th></tr></thead>
                   <tbody>
                     {[c.pc, ...c.terminals].filter(Boolean).map((d) => (
@@ -178,7 +178,7 @@ function CanteenJournal({ id }) {
   const records = s.center.filter((r) => r.pointId === id && dayOf(r.occurredAt) === DEMO_DATE);
   return (
     <div className="panel table-wrap">
-      <table className="tbl">
+      <table className="tbl rows-link">
         <thead><tr><th>Время</th><th>Сотрудник</th><th>Источник</th><th>Результат</th></tr></thead>
         <tbody>
           {records.map((r) => { const per = S.person(s, r.employeeId); return (

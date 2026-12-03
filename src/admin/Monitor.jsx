@@ -11,9 +11,9 @@ const STATE = {
 };
 const attention = (c) => c.state !== 'ok';
 
-export function Monitor() {
+export function Monitor({ initialFilter }) {
   const s = S.useStore();
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState(initialFilter || 'all');
   const [loc, setLoc] = useState('all');
   const [busy, setBusy] = useState(false);
   const stale = s.faults.stale;
@@ -44,7 +44,7 @@ export function Monitor() {
         <select className="select" value={loc} onChange={(e) => setLoc(e.target.value)} aria-label="Локация"><option value="all">Все локации</option>{s.locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
       </div>
       <div className={`panel table-wrap ${busy ? 'loading' : ''}`}>
-        <table className="tbl">
+        <table className="tbl rows-link">
           <thead><tr><th>Столовая</th><th>Состояние</th><th>Последний контакт</th><th>Не отправлено</th><th aria-label="Открыть" /></tr></thead>
           <tbody>
             {list.map((c) => {

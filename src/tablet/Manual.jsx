@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { IconSearch, IconCircleCheck, IconAlertTriangle, IconLock } from '@tabler/icons-react';
 import { mealLabel } from '../data.js';
 import * as S from '../store.js';
@@ -33,7 +32,8 @@ export function Manual() {
 
 function StepPerson() {
   const s = S.useStore();
-  const [q, setQ] = useState('');
+  const q = s.manual.q ?? '';
+  const setQ = (v) => S.manualPatch({ q: v });
   const list = s.people.filter((p) => p.photo && p.status === 'active' && `${p.short} ${p.name} ${p.id}`.toLowerCase().includes(q.toLowerCase()));
   return (
     <>

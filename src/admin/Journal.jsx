@@ -13,11 +13,12 @@ const match = (r, f) => f === 'all' || (f === 'unknown' ? r.result === 'unrecogn
 const KIND_ICON = { terminal: IconScan, meal: IconToolsKitchen2, correction: IconPencil };
 const CORR_TYPE = { cancel: 'Отменить выдачу', change: 'Изменить вид питания', note: 'Пометка без изменения записи' };
 
-export function Journal({ openId, initialFilter }) {
+export function Journal({ openId, initialFilter, correct, demo }) {
   const s = S.useStore();
   const [filter, setFilter] = useState(initialFilter || 'all');
   const [phase, setPhase] = useState(s.faults.load ? 'error' : 'ready');
   const [creating, setCreating] = useState(null);
+  const correcting = creating ?? (correct && openId ? s.center.find((r) => r.eventId === openId) : null);
   const list = s.centerEmpty ? [] : s.center;
   const rows = list.filter((r) => match(r, filter));
   const conflicts = conflictGroups(list);
@@ -58,7 +59,7 @@ export function Journal({ openId, initialFilter }) {
         <div className="panel"><Empty icon={IconInbox} title={list.length ? 'Нет записей этого типа' : 'В журнале пока нет записей'} /></div>
       ) : (
         <div className={`panel table-wrap ${phase === 'loading' ? 'loading' : ''}`}>
-          <table className="tbl journal-tbl">
+          <table className="tbl rows-link journal-tbl">
             <thead><tr><th>Время</th><th>Сотрудник</th><th>Столовая</th><th>Тип события</th><th>Результат</th><th aria-label="Открыть" /></tr></thead>
             <tbody>
               {s.receiving.length > 0 && !s.centerEmpty && (
@@ -69,8 +70,8 @@ export function Journal({ openId, initialFilter }) {
           </table>
         </div>
       )}
-      {openId && (open ? <Details r={open} onCorrect={() => setCreating(open)} /> : <Modal title="Запись журнала" onClose={() => go('/admin/journal')}><NotFound /></Modal>)}
-      {creating && <CorrectionForm source={creating} onClose={() => setCreating(null)} />}
+      {openId && !correcting && (open ? <Details r={open} onCorrect={() => setCreating(open)} /> : <Modal title="Запись журнала" onClose={() => go('/admin/journal')}><NotFound /></Modal>)}
+      {correcting && <CorrectionForm source={correcting} demo={demo} onClose={() => { setCreating(null); if (correct) go('/admin/journal'); }} />}
     </>
   );
 }
@@ -146,11 +147,11 @@ function Details({ r, onCorrect }) {
   );
 }
 
-export function CorrectionForm({ source, onClose, onDone }) {
+export function CorrectionForm({ source, onClose, onDone, demo }) {
   const [type, setType] = useState(source.result === 'issued' ? 'cancel' : 'note');
   const [basis, setBasis] = useState('');
   const [meal, setMeal] = useState(source.meal ?? 'lunch');
-  const [tried, setTried] = useState(false);
+  const [tried, setTried] = useState(demo === 'nobasis');
   const save = () => {
     setTried(true);
     if (!basis.trim()) return;
@@ -193,7 +194,7 @@ export function JournalConflict() {
     <>
       <PageHead title="Конфликт повторной выдачи" sub="Две выдачи одному сотруднику в одном окне, оформленные на точках без связи" back={['#/admin/journal', 'Назад в журнал']} />
       <div className="panel table-wrap">
-        <table className="tbl">
+        <table className="tbl rows-link">
           <thead><tr><th aria-label="Выбор" /><th>Время</th><th>Сотрудник</th><th>Столовая</th><th>Результат</th><th>Состояние</th></tr></thead>
           <tbody>
             {rows.map((r) => {
